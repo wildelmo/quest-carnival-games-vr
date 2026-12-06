@@ -47,7 +47,10 @@ export const HOW_TO_PLAY = {
     ],
     footer: 'Top shelf 40 · clear the wall +150',
   },
+  // narrower counter: the ticket machine and dart tray fill the left end,
+  // so the card stands at the right end, beyond RESET
   'BALLOON DARTS': {
+    x: 1.08,
     x: -1.2,
     steps: [
       { icon: 'grab', title: 'GRAB A DART', sub: { xr: 'squeeze grip at the tray', desktop: 'click a dart in the tray' } },
@@ -74,10 +77,10 @@ export const HOW_TO_PLAY = {
     ],
     footer: 'First shot starts the clock · RESET = new round',
   },
-  // the ball-return spout stands at the left end of the tray (x ≈ -1.05),
-  // so this card sits further out than the default to stay clear of it
+  // the left end of this counter is full (ticket machine, ball-return
+  // spout, tray), so the card stands at the right end, beyond RESET
   'MILK BOTTLES': {
-    x: -1.58,
+    x: 1.52,
     steps: [
       { icon: 'grab', title: 'GRAB A BALL', sub: { xr: 'squeeze grip at the tray', desktop: 'click a ball' } },
       { icon: 'throw', title: 'THROW AT THE BASE', sub: { xr: 'swing hard, let go', desktop: 'click again to throw' } },
