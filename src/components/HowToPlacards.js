@@ -51,7 +51,6 @@ export const HOW_TO_PLAY = {
   // so the card stands at the right end, beyond RESET
   'BALLOON DARTS': {
     x: 1.08,
-    x: -1.2,
     steps: [
       { icon: 'grab', title: 'GRAB A DART', sub: { xr: 'squeeze grip at the tray', desktop: 'click a dart in the tray' } },
       { icon: 'dart', title: 'THROW AT BALLOONS', sub: { xr: 'a firm flick, let go', desktop: 'click again to throw' } },
