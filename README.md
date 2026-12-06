@@ -16,6 +16,12 @@ Your hands are big white **carnival gloves**: fingers curl with the
 trigger, and the cuff band (blue left, orange right) glows when your
 hand is near something you can grab.
 
+Every round ends in a **medal** (bronze, silver, gold) and a strip of
+**tickets** chattering out of the machine on the booth's counter. Tear it
+off, carry your winnings to the **Prize Counter** by the entrance and
+trade them for toys you can pick up, throw around and keep — best scores,
+tickets and prizes are all still there next time you step in.
+
 ![The tent](docs/tent.png)
 
 **Playable now:**
@@ -30,13 +36,23 @@ hand is near something you can grab.
   hits wobble the doll and drop the ball dead. Balls get swept into the
   wall-to-wall grate at the base of the wall and ride the return pipe
   back to your tray, and a watchdog sweeps up any ball that settles
-  somewhere unreachable, so all six always come back. Rows score 10–40,
-  clear the board for a bonus.
+  somewhere unreachable, so all six always come back. Rows score 10–40
+  (enamel plates on each shelf show the going price). Sweep a WHOLE shelf
+  and it pays triple, adds three seconds and winches back up a level
+  higher — worth more, and now sliding side to side — so the wall never
+  runs out and the cheap easy shelf is a real choice against the pricey
+  moving one. Every few seconds one clown turns GOLD, crown and all,
+  ducking through trapdoors and hopping between slots: +100 if you can
+  catch him.
 - **🎈 Balloon Darts** — a 6ft × 5ft cork board packed with 35 jiggling
-  balloons (three gold ones are worth extra). Throw darts, pop balloons
-  (shards, real pop sound), darts stick in the cork. Hit the big red
-  RESET button and watch the nozzles re-inflate the board one balloon at
-  a time — no instant respawns.
+  balloons. Throw darts, pop balloons (shards, real pop sound), darts
+  stick in the cork. Plain balloons are 10; candy-striped ones go off
+  like firecrackers and chain-pop their neighbours in a ripple; gold ones
+  are 25 and drop a little spinning star — hit the star before it's gone
+  for +100. Clear the board and a compressor hisses a fresh WAVE onto it,
+  column by column, with more specials, bobbing balloons and a higher
+  multiplier. Hit the big red RESET button and watch the nozzles
+  re-inflate the board one balloon at a time — no instant respawns.
 - **⭕ Ring Toss** — a full square field of 324 glass soda bottles packed
   neck-to-neck in wooden crates, ten gold bottles hiding in the field.
   Grab rings from the bucket (20 a round) and lob them. Rings are tiny
@@ -48,8 +64,15 @@ hand is near something you can grab.
   rattles down the neck, chinks onto the shoulder and wobbles itself
   flat like a dropped coin. Misses skid and ring-down on the counter,
   bridge flat across the crowns, or bounce clean off the front row back
-  at you — just like the real (honest-but-brutal) game. RESET sweeps
-  every ring back into the bucket.
+  at you — just like the real (honest-but-brutal) game. The booth calls
+  every throw where it lands — MISS, BOUNCED OUT, SO CLOSE! with the
+  distance, LEANER (2), BRIDGE (10) — so a round is never a silent zero,
+  while a ringer (50) stays as rare as it should be and sets the bulbs
+  chasing and the bell ringing; a GOLD ringer (250) sends the whole stall
+  off, its neighbouring bottles ringing in turn. The field itself is
+  tinted glass with rim light, pulsing gold bottles and twinkling crowns
+  — still one draw call — in front of a painted RING-A-BOTTLE backdrop.
+  RESET sweeps every ring back into the bucket.
 
 - **🔫 Shooting Gallery** — a deep double-wide cabinet (it took over the
   old whack-a-mole and skee-ball pads): a painted countryside backdrop,
@@ -77,9 +100,66 @@ hand is near something you can grab.
   four small gold-rimmed precision pips worth a fat payout (two hide
   behind the duck row), a brass bell over the big top that rings and
   swings, spiral lollipops that whirl when clipped — and the painted sun
-  hides a once-a-round bonus for anyone who thinks to shoot it.
+  hides a once-a-round bonus for anyone who thinks to shoot it. Each shot
+  kicks back with a star of muzzle flash, a tracer to where it went and a
+  second tap in your hand when the tin answers. Clean hits in a row build
+  a MARKSMAN streak (×2, then ×3) that a single miss ends — spraying
+  still scores, it just never multiplies — and the last ten seconds are a
+  FINAL RUSH: the crank ratchets up, the conveyors speed and the clown
+  comes out.
 
-One more pad stands roped off with a "coming soon" marquee: Milk Bottles.
+- **🥛 Milk Bottles** — three stands, each with a 3-2-1 pyramid of heavy
+  painted milk bottles, and a tray of baseballs. Knock them CLEAN OFF:
+  a bottle that tips over but stays on the stand scores nothing, just
+  like the real thing. The bottles are a small booth-local rigid-body
+  simulation — rock-steady until something hits or undermines them, then
+  they topple, clank into each other (each at its own pitch) and roll.
+  A centred throw at the base clears most of a stack; a weak or glancing
+  one only shifts a bottle. 10 a bottle, +30 for clearing a stand, +100
+  for all three. Balls roll to a grate and come back down the pipe, and
+  RESET sends an overhead hoist along its beam to clamp each bottle by
+  the neck and restack the pyramids one at a time.
+
+### Rounds, medals and tickets
+
+The first throw (or shot) starts the clock. From then on the booth itself
+keeps you posted: a score pops up at the spot you hit, quick consecutive
+hits build a combo multiplier, crossing a medal line calls it out over
+the play area, and in the last ten seconds the timer and the marquee
+bulbs start to hurry you. When the round ends the scoreboard runs through
+the result — medal, NEW BEST, tickets won — a brass bell on the booth's
+corner post is struck (once for taking part, five times for gold), and
+confetti flies if you earned it.
+
+Then the ticket machine on the counter whirrs and feeds out your strip.
+Grab it and pull to tear it off; let go to pocket it. Ignore it, walk
+away or hit RESET and it reels itself back in — tickets are never lost.
+Every machine's little display, and the big board on the Prize Counter,
+show your balance.
+
+### The Prize Counter
+
+Beside the entrance: a wall of nine prizes with price tags, from a rubber
+duck (12 tickets — one decent round) up to a gold trophy (500). Poke the
+button under the one you want. Too few tickets and the tag tells you how
+many more you need; enough and it is SOLD, with a bell and confetti, and
+the prize hops into the tray. Prizes are real objects — carry them,
+throw them, and *use* them (squeeze the trigger while holding one, or
+press `E` on desktop): the duck squeaks, the maraca rattles, the snow
+globe snows and plays its music box, the wand throws sparks, the slide
+whistle follows your hand up and down. Everything you have won waits on
+the bench next to the counter each time you come back, and a prize thrown
+somewhere it can't be reached flies home to its spot.
+
+### Finding your feet
+
+Each booth has a painted **HOW TO PLAY** card on its counter. A first-time
+player who hesitates gets a gentle nudge — where to walk, what to grab,
+how to throw — which disappears for good once they've done it. The
+**SETTINGS** board on the centre pole has eight poke buttons: music,
+beginner tips, comfort vignette, which stick walks, snap or smooth
+turning, turn angle or speed, seated-play height and walk speed. All of
+it is remembered.
 
 A brass **EXIT bell** on a striped post by the tent's centre pole ends the
 experience — pull its cord (or press `E` on desktop) to ring out, drop back
@@ -119,7 +199,9 @@ instead* gives you a mouse/keyboard version of the same tent.
 | Grab ball/dart/ring/gun | grip or trigger near the object | click (nearest object ahead) |
 | Throw | swing arm + release grip | click again (throws along view) |
 | Fire six-shooter (endless ammo) | trigger while holding it (grip release puts it down) | click again (fires along view) |
-| Buttons / exit bell | physically poke / touch | look at it up close, press `E` |
+| Take your tickets | grab the strip and pull it off, let go to pocket | click the strip |
+| Use a prize | trigger while holding it | `E` while holding it |
+| Buttons / exit bell / settings / buy a prize | physically poke / touch | look at it up close, press `E` |
 
 ## Project layout
 
@@ -134,6 +216,12 @@ src/
     Hands.js         procedural carnival gloves with analog finger curl
     Comfort.js       locomotion vignette iris during smooth walking
     settings.js      persistent player settings (localStorage)
+    Progress.js      persistent bests, medals, tickets, prizes won
+    Events.js        tiny emitter: round start/end, score, combo, medal
+    Effects.js       pooled score popups, confetti, sparks (1 draw each)
+    Session.js       fade in/out, pause on hidden tab, no time-step spike
+    Splash.js        front-gate page: loading progress, controls, states
+    FirstTimeHints.js  move / grab / throw nudges, shown once
     AudioManager.js  positional CC0 samples + synthesized ambience beds
     textures.js      every texture, generated on <canvas> at load
     environment.js   baked PMREM env map, shiny-material factory, glows
@@ -142,41 +230,72 @@ src/
     BoothBase.js     stall structure, awning, sign, prize shelf, blockers
     Scoreboard.js    canvas-texture score / timer / status panel
     PushButton.js    pokeable arcade dome button
+    BoothBell.js     struck brass bell on every booth (synthesized)
+    TicketDispenser.js  counter ticket machine + tear-off strip
+    TicketLedger.js  ticket balance as the player sees it
+    HowToPlacards.js painted how-to card per booth (text table inside)
+    SettingsBoard.js in-tent comfort and audio settings
   env/
     Tent.js          the big-top: shell (with windows + doorway), lights,
                      bunting, entrance, pads
+    TentDressing.js  banners, posters, centre-pole podium and horns,
+                     popcorn wagon, candy stand, crates (merged meshes)
+    tentArt.js       the painted atlas all of that dressing shares
+    dressingKit.js   merge-by-material helpers, banner-ripple material
     Midway.js        the night carnival outside: Ferris wheel, stalls,
                      carousel, crowds, fireworks, searchlights
+    PrizeCounter.js  the prize wall: tags, buy buttons, ticket board
+    PrizeCollection.js  owned prizes as grabbable toys + their bench
+    prizeCatalog.js  the nine prizes: price, mesh, what "use" does
   games/
-    registry.js      MiniGame base class + how-to-add-a-booth notes
-    BallTossGame.js  sandbag-ball flight, punch-through knockdowns, ball return
+    registry.js      MiniGame base class: round flow, combos, medals,
+                     results sequence, tickets + how-to-add-a-booth notes
+    BallTossGame.js  sandbag-ball flight, punch-through knockdowns, ball
+                     return, shelf sweeps, the golden clown
     BallTossAudio.js synthesized sandbag-on-doll thunk voice
-    BalloonDartGame.js
+    BalloonDartGame.js   instanced balloons, chain pops, stars, waves
+    BalloonDartAudio.js  star ping, firecracker crackle, compressor
     RingTossGame.js  rigid-ring flight + analytic bottle-lattice contacts
     RingTossAudio.js modal-synth plastic-on-glass voice (per-bottle pitch)
+    RingTossDressing.js  glass material, sparkles, halos, backdrop, bulbs
     ShootingGalleryGame.js   conveyor targets, cymbal monkey, six-shooters
     ShootingGalleryAudio.js  cork-gun pop, per-target tin TING, cymbals
     galleryTextures.js       painted backdrop, silhouettes, wave rails
     revolverMesh.js          the tethered toy six-shooter
+    MilkBottlesGame.js       stands, ball return, the restacking hoist
+    milkBottlePhysics.js     booth-local rigid-body bottle solver
+    MilkBottlesAudio.js      per-bottle clanks, thuds, ratchet winch
 public/assets/       CC0 sounds, free music, OFL fonts (see CREDITS.md)
 ```
 
 ## Adding a booth
 
-The tent exposes six pads (`tent.getPad(i)`); three are taken. To add game #4:
+All of the tent's pads are taken now, so a sixth booth means making room
+(`Tent.getPad` lays out seven slots; the entrance has one and the
+shooting gallery spans two). The recipe itself is short:
 
-1. `src/games/MilkBottlesGame.js` — subclass `MiniGame`, build on `BoothBase`
-   (that alone gets you the stall, sign, scoreboard, reset button and
-   prize shelf), add your props to `this.booth.group`.
-2. Implement `onRoundStart / onRoundEnd / onUpdate / onResetRound`; call
-   `tryStart()` from your throw handler (the first throw starts the round)
-   and `finishReset()` when your reset sequence finishes.
-3. In `src/main.js`, replace a `ComingSoonBooth` with
-   `new MilkBottlesGame(deps, tent.getPad(3))`.
+1. `src/games/MyGame.js` — subclass `MiniGame`, build on `BoothBase`
+   (that alone gets you the stall, sign, scoreboard, reset button, prize
+   shelf, bell and ticket machine), add your props to `this.booth.group`.
+2. After `super()`, set `this.gameId` (the persistence key) and
+   `this.medals = [bronze, silver, gold]`; tune `comboWindow`,
+   `comboStep` and `comboMax` to your booth's tempo.
+3. Implement `onRoundStart / onRoundEnd / onUpdate / onResetRound`; call
+   `tryStart()` from your throw handler (the first throw starts the round),
+   `addScore(points, worldPosition)` for every score, `endRound(reason)`
+   when it's over, and `finishReset()` when your reset sequence finishes.
+   `addTime(seconds)` and `breakCombo()` are there if your rules want them.
+4. Add an entry for it to `HOW_TO_PLAY` in
+   `src/components/HowToPlacards.js`, and register it in `src/main.js`.
+
+The base class does the rest for every booth: score popups, combos, medal
+call-outs, last-seconds urgency, the results sequence, the bell, confetti,
+persisted bests and the ticket payout. Don't build those per booth.
 
 Reusable bits you get for free: `SphereBody` + `BoxCollider` + `ForceZone`
 physics, the grab/throw system, positional audio with sample variations,
-haptics, and locomotion blockers.
+haptics, locomotion blockers, and `deps.fx` (popups, confetti, sparks),
+`deps.progress` and `deps.events`.
 
 ## Performance notes (Quest)
 
@@ -199,9 +318,11 @@ haptics, and locomotion blockers.
 
 ## Audio
 
-The soundscape is **diegetic-only**: no scoring chimes, round bells or
-jingles — the scoreboard is the feedback, and everything you hear is a
-physical event in the booth. The backbone is real recorded samples —
+The soundscape is **diegetic-only**: no UI chimes or jingles — everything
+you hear is a physical thing in the tent making that sound. The end of a
+round is marked by a real brass bell on the booth being struck by its
+hammer, and your winnings by the motor and roller of the ticket machine
+on the counter; both are synthesized and positioned where the object is. The backbone is real recorded samples —
 **CC0 packs from Kenney.nl** (Impact Sounds: glass impacts under the ring
 toss's hardest hits, heavy punch impacts for the catcher's-mitt thud of a
 knockdown, wood knocks for darts thunking into cork and rings rapping the

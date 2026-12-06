@@ -33,7 +33,7 @@ peak-normalized for the game; original files named `impact_glass_*` /
 |---|---|
 | `glassLight1-5.wav` | body layer under the ring toss's hard glass hits and ringer landings (the per-contact clink itself is synthesized — see below) |
 | `glassMedium1-5.wav` | body layer under rings wedging between bottles |
-| `glassHeavy1-5.wav` | kept for future booths |
+| `glassHeavy1-5.wav` | body layer under the milk bottles' clanks, pitched well down (the clank itself is synthesized) |
 | `mittThud1-5.wav` | ball-toss knockdown — heavy catcher's-mitt body |
 | `mittThudSoft1-5.wav` | glancing ball hits that wobble a target |
 | `knock1-5.wav` (`impact_plank_*`) | dart thunking into the cork, dolls clacking upright, rings/balls rapping the stall woodwork |
@@ -69,6 +69,16 @@ deliberately layered WITH the real samples:
   rattle-down / wobble ring-down sequences are scheduled on the WebAudio
   clock. Recorded Kenney glass impacts still play underneath the hardest
   hits for body.
+- **Booth bells** (`src/components/BoothBell.js`) — the struck brass bell
+  on every booth is modal synthesis, no samples.
+- **Ticket machines** (`src/components/TicketDispenserAudio.js`) — motor
+  whirr, roller rustle, a tick per ticket and the tear.
+- **Milk bottles** (`src/games/MilkBottlesAudio.js`) — metal clanks with a
+  stable pitch per bottle, floor thuds, the hoist's ratchet winch.
+- **Balloon darts extras** (`src/games/BalloonDartAudio.js`) — star ping,
+  firecracker crackle, compressor hiss and valve thunk.
+- **Prizes** (`src/env/PrizeAudio.js`) — duck squeak, maraca, snow-globe
+  music box, slide whistle and the rest.
 - **Crowd murmur bed** (`src/core/AudioManager.js`) — drop a real loop at
   `public/assets/sounds/ambience_crowd.ogg` and it is used automatically.
 - **Ball-rolling rumble** — filtered noise driven by each ball's speed.
