@@ -1,24 +1,34 @@
 import * as THREE from 'three';
 import {
-  stripesTexture, canopyTexture, signTexture, signPanelMaterials,
-  barberPoleTexture, woodTexture, woodFloorMaps, floorVignetteTexture, CARNIVAL_PALETTE,
+  stripesTexture, canopyTexture, barberPoleTexture, woodFloorMaps,
+  floorLightMapTexture, CARNIVAL_PALETTE,
 } from '../core/textures.js';
 import { shiny, makeGlowPoints, glowTexture } from '../core/environment.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { tentDressingAtlas } from './tentArt.js';
+import { MergeBin, swayLambert, place } from './dressingKit.js';
+import { TentDressing } from './TentDressing.js';
 
 /**
  * Tent — the funhouse big-top everything lives inside.
  *
  * A 12-sided canvas drum with a striped conical roof, varnished wooden
  * floor, candy-striped centre pole, bunting banners, twinkling string
- * lights with real glow halos, drifting dust motes in the lamplight, a
- * bandstand speaker (music source) and an entrance curtain. Six booth pads
- * ring the wall; games claim pads via `getPad(i)`.
+ * lights with real glow halos, drifting dust motes in the lamplight and an
+ * entrance curtain — plus the set dressing in TentDressing.js (banners,
+ * centre-pole podium and horn speakers, pendant lamps, popcorn wagon,
+ * cotton-candy stand, balloons, crates). Six booth pads ring the wall;
+ * games claim pads via `getPad(i)`.
  *
  * Geometry is deliberately low-poly and the material budget is split on
  * purpose: the huge canvas/plush surfaces stay cheap Lambert, while the
- * floor and brass pick up the env map for sheen. Everything still renders
- * in ~1ms on Quest.
+ * floor and brass pick up the env map for sheen.
+ *
+ * DRAW CALLS: every static dressing part (window frames, curtains, the
+ * entrance header, banners, props) is merged by material into four meshes
+ * — painted/lit, glowing/unlit, brass and glass — all painted from one
+ * canvas atlas (tentArt.js). Room light is faked, not lit: a modulate×2
+ * floor light map bakes warm pools and contact shadows into the boards,
+ * and additive glows/cones do the rest. No lights beyond the original four.
  */
 
 // The drum must be wide enough that booth stalls (front edge at PAD_RADIUS,
@@ -43,20 +53,42 @@ const DOOR_WIDTH = 1.84;
 const DOOR_TOP = 2.5;
 
 export class Tent {
-  /** @param {import('../core/World.js').World} world */
-  constructor(world) {
+  /**
+   * @param {import('../core/World.js').World} world
+   * @param {import('../core/Locomotion.js').Locomotion} [locomotion] — for
+   *        the floor props' no-go zones
+   */
+  constructor(world, locomotion = null) {
     this.world = world;
     this.group = new THREE.Group();
     this.group.name = 'tent';
     world.scene.add(this.group);
 
+    // shared merge bins: everything static and dressing-like lands in one
+    // of these and leaves as a single mesh per material (#commitBins)
+    this.atlas = tentDressingAtlas();
+    this.bins = {
+      lit: new MergeBin(this.atlas.solid),
+      unlit: new MergeBin(this.atlas.solid),
+      brass: new MergeBin(),
+      glass: new MergeBin(),
+    };
+    this.dressing = new TentDressing(this.bins, this.atlas);
+    this.group.add(this.dressing.group);
+    this.group.add(this.dressing.buildLampCones());
+    /** attach the looping music PositionalAudio here (centre-pole horns) */
+    this.musicAnchor = this.dressing.musicAnchor;
+
     this.#buildShell();
     this.#buildLighting();
     this.#buildStringLights();
     this.#buildBunting();
-    this.#buildCenterpiece();
     this.#buildEntrance();
     this.#buildDustMotes();
+    this.#commitBins();
+    if (locomotion) {
+      for (const b of this.dressing.blockers) locomotion.addBlocker(...b);
+    }
     world.onUpdate((dt, t) => this.#update(dt, t));
   }
 
@@ -88,16 +120,25 @@ export class Tent {
     );
     floor.rotation.x = -Math.PI / 2;
     this.group.add(floor);
-    // baked bounce-light vignette where the boards meet the wall
-    const vignette = new THREE.Mesh(
-      new THREE.CircleGeometry(TENT_RADIUS + 0.5, 32),
+    // baked floor light: warm pools under the peak lamp, the pendant lamps
+    // and in front of every counter, contact shadows under props, cool
+    // moonlight spilling in at the doorway, falloff toward the wall. Drawn
+    // with modulate×2 blending over the boards (see floorLightMapTexture).
+    const lightMap = new THREE.Mesh(
+      new THREE.CircleGeometry(TENT_RADIUS + 0.5, 48),
       new THREE.MeshBasicMaterial({
-        map: floorVignetteTexture(), transparent: true, depthWrite: false,
+        map: floorLightMapTexture(TENT_RADIUS + 0.5, this.#floorLightBlobs()),
+        transparent: true, depthWrite: false, toneMapped: false, fog: false,
+        blending: THREE.CustomBlending,
+        blendEquation: THREE.AddEquation,
+        blendSrc: THREE.DstColorFactor,
+        blendDst: THREE.SrcColorFactor,
       }),
     );
-    vignette.rotation.x = -Math.PI / 2;
-    vignette.position.y = 0.002;
-    this.group.add(vignette);
+    lightMap.rotation.x = -Math.PI / 2;
+    lightMap.position.y = 0.008;
+    lightMap.renderOrder = -1;     // before the additive glows
+    this.group.add(lightMap);
 
     // canvas drum wall (striped) — built as arcs with REAL openings punched
     // through it: a window between each pair of booths and a doorway at the
@@ -121,19 +162,61 @@ export class Tent {
     );
     pole.position.y = PEAK_HEIGHT / 2;
     this.group.add(pole);
-    const finial = new THREE.Mesh(
-      new THREE.SphereGeometry(0.14, 14, 10),
-      shiny({ color: 0xd4af37, metalness: 1, roughness: 0.28, envIntensity: 1.2 }),
-    );
-    finial.position.y = PEAK_HEIGHT - 0.5;
-    this.group.add(finial);
-    // brass base collar so the pole doesn't just spear into the boards
-    const collar = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.14, 0.19, 0.1, 12),
-      shiny({ color: 0xb08d2e, metalness: 1, roughness: 0.4 }),
-    );
-    collar.position.y = 0.05;
-    this.group.add(collar);
+    this.bins.brass.add(new THREE.SphereGeometry(0.14, 14, 10), { matrix: place(0, PEAK_HEIGHT - 0.5, 0) });
+    // (the foot of the pole stands in the circus podium — TentDressing)
+  }
+
+  /** Light pools and shadows baked into the floor light map. */
+  #floorLightBlobs() {
+    const blobs = [...this.dressing.floorBlobs];
+    const radial = (a, d) => ({ x: Math.sin(a) * d, z: -Math.cos(a) * d });
+    // marquee spill in front of every counter + a contact shadow at its foot
+    // ([slot, counter width] — the gallery is the double-wide on 5.5)
+    const fronts = [[0, 4], [1, 3.6], [2, 4], [4, 4], [5.5, 5.4]];
+    for (const [slot, w] of fronts) {
+      const a = (slot / 7) * Math.PI * 2;
+      const p = radial(a, 3.85);
+      blobs.push({ x: p.x, z: p.z, rx: w * 0.5, rz: 1.0, rot: a, color: [255, 200, 140], a: 0.38 });
+      const q = radial(a, PAD_RADIUS + 0.12);
+      blobs.push({ x: q.x, z: q.z, rx: w * 0.55, rz: 0.22, rot: a, color: [20, 8, 10], a: 0.38 });
+    }
+    // the alcoves between booths sit back in the shade; their windows let a
+    // little cool moonlight onto the boards
+    for (let b = 0.5; b < 7; b++) {
+      const a = (b / 7) * Math.PI * 2;
+      const p = radial(a, 7.0);
+      blobs.push({ x: p.x, z: p.z, r: 1.8, color: [24, 12, 16], a: 0.38 });
+      const m = radial(a, 7.7);
+      blobs.push({ x: m.x, z: m.z, rx: 0.7, rz: 0.45, rot: a, color: [150, 175, 225], a: 0.3 });
+    }
+    // moonlight pouring in through the doorway, fading into the room
+    const d = radial(ENTRANCE_ANGLE, 7.3);
+    blobs.push({ x: d.x, z: d.z, rx: 0.9, rz: 1.9, rot: ENTRANCE_ANGLE, color: [150, 178, 235], a: 0.6 });
+    return blobs;
+  }
+
+  /** Turn the shared bins into their (at most four) merged meshes. */
+  #commitBins() {
+    const { lit, unlit, brass, glass } = this.bins;
+    const add = (geo, mat, order = 0) => {
+      if (!geo) return null;
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = order;
+      this.group.add(mesh);
+      return mesh;
+    };
+    this.litMaterial = swayLambert({ map: this.atlas.texture, vertexColors: true });
+    add(lit.build(), this.litMaterial);
+    add(unlit.build(), new THREE.MeshBasicMaterial({
+      map: this.atlas.texture, vertexColors: true, toneMapped: false,
+    }));
+    add(brass.build(), shiny({
+      color: 0xd4af37, metalness: 1, roughness: 0.32, envIntensity: 1.2, vertexColors: true,
+    }));
+    add(glass.build(), shiny({
+      color: 0xffffff, roughness: 0.04, metalness: 0, envIntensity: 1.8,
+      transparent: true, opacity: 0.14, depthWrite: false,
+    }), 2);
   }
 
   /**
@@ -203,51 +286,44 @@ export class Tent {
 
   /**
    * Wooden frames + rolled-up canvas flaps around the window openings —
-   * all frames merge into one mesh, all flaps into another (two draw calls).
+   * into the shared lit bin (no draw calls of their own).
    */
   #buildWindowFrames(openings) {
-    const frames = [], flaps = [];
+    const { lit } = this.bins;
+    const wood = this.atlas.rect('wood');
     const _m = new THREE.Matrix4();
     for (const o of openings) {
       if (o.door) continue;
       const w = o.halfArc * 2 * TENT_RADIUS;
       const h = o.y1 - o.y0;
       // local frame at the wall point: +Z toward the tent centre
-      const place = new THREE.Matrix4()
+      const frameM = new THREE.Matrix4()
         .makeTranslation(Math.sin(o.angle) * (TENT_RADIUS - 0.04), 0,
           -Math.cos(o.angle) * (TENT_RADIUS - 0.04))
         .multiply(new THREE.Matrix4().makeRotationY(-o.angle));
-      const part = (arr, geo, x, y, z, rz = 0) => {
+      const part = (geo, x, y, z, rz, opts) => {
         geo.applyMatrix4(_m.makeRotationZ(rz));
         geo.applyMatrix4(_m.makeTranslation(x, y, z));
-        geo.applyMatrix4(place);
-        arr.push(geo);
+        lit.add(geo, { matrix: frameM, ...opts });
       };
       const cy = (o.y0 + o.y1) / 2;
-      part(frames, new THREE.BoxGeometry(w + 0.26, 0.12, 0.14), 0, o.y1 + 0.05, 0);
-      part(frames, new THREE.BoxGeometry(w + 0.26, 0.1, 0.22), 0, o.y0 - 0.05, 0.03);
-      part(frames, new THREE.BoxGeometry(0.12, h + 0.2, 0.14), -(w / 2 + 0.06), cy, 0);
-      part(frames, new THREE.BoxGeometry(0.12, h + 0.2, 0.14), w / 2 + 0.06, cy, 0);
+      // the atlas wood runs along u, so the jambs are built lying down and
+      // turned upright to keep the grain running along each board
+      const frame = { rect: wood, color: 0xb08868 };
+      part(new THREE.BoxGeometry(w + 0.26, 0.12, 0.14), 0, o.y1 + 0.05, 0, 0, frame);
+      part(new THREE.BoxGeometry(w + 0.26, 0.1, 0.22), 0, o.y0 - 0.05, 0.03, 0, frame);
+      part(new THREE.BoxGeometry(h + 0.2, 0.12, 0.14), -(w / 2 + 0.06), cy, 0, Math.PI / 2, frame);
+      part(new THREE.BoxGeometry(h + 0.2, 0.12, 0.14), w / 2 + 0.06, cy, 0, Math.PI / 2, frame);
       // the rolled-up window flap resting on the lintel
-      const roll = new THREE.CylinderGeometry(0.09, 0.09, w + 0.1, 10);
-      part(flaps, roll, 0, o.y1 + 0.19, 0.01, Math.PI / 2);
+      part(new THREE.CylinderGeometry(0.09, 0.09, w + 0.1, 10), 0, o.y1 + 0.19, 0.01, Math.PI / 2, { color: 0x77203a });
     }
-    const frameMesh = new THREE.Mesh(
-      mergeGeometries(frames),
-      new THREE.MeshLambertMaterial({ map: woodTexture('#5d3b20') }),
-    );
-    const flapMesh = new THREE.Mesh(
-      mergeGeometries(flaps),
-      new THREE.MeshLambertMaterial({ color: 0x77203a }),
-    );
-    this.group.add(frameMesh, flapMesh);
   }
 
   #buildLighting() {
     // warm hemisphere base so nothing is pitch black
-    this.group.add(new THREE.HemisphereLight(0xffe1b8, 0x3a1a22, 0.95));
+    this.group.add(new THREE.HemisphereLight(0xffe1b8, 0x3a1a22, 0.82));
     // key light from the peak — the big specular source
-    const top = new THREE.PointLight(0xffd9a0, 52, 24, 1.8);
+    const top = new THREE.PointLight(0xffd9a0, 56, 24, 1.8);
     top.position.set(0, PEAK_HEIGHT - 1.2, 0);
     this.group.add(top);
     // two warm fills so booths on all sides read well
@@ -282,11 +358,15 @@ export class Tent {
   }
 
   /** Strings of glowing bulbs from the peak to the eaves, with halo points
-   *  and visible cords — twinkling per-bulb every frame. */
+   *  and visible cords — twinkling per-bulb every frame. The dressing's
+   *  chase bulbs (podium, bulb hoop, popcorn canopy) ride along in the same
+   *  instanced mesh and halo cloud, so they cost no extra draw calls. */
   #buildStringLights() {
-    const bulbGeo = new THREE.SphereGeometry(0.035, 6, 6);
+    const bulbGeo = new THREE.SphereGeometry(0.035, 6, 4);   // 3.5cm: nobody counts facets
     const strands = 8, perStrand = 14;
-    const count = strands * perStrand;
+    const extra = this.dressing.bulbs;
+    this._stringCount = strands * perStrand;
+    const count = this._stringCount + extra.length;
     const mesh = new THREE.InstancedMesh(
       bulbGeo,
       new THREE.MeshBasicMaterial({ toneMapped: false }),
@@ -327,11 +407,24 @@ export class Tent {
         idx++;
       }
     }
+    this._bulbChase = new Int16Array(count).fill(-1);
+    for (const b of extra) {
+      m.setPosition(b.p);
+      mesh.setMatrixAt(idx, m);
+      color.setHex(b.color);
+      mesh.setColorAt(idx, color);
+      this._bulbBase[idx] = color.clone();
+      this._bulbPhase[idx] = Math.random() * Math.PI * 2;
+      this._bulbChase[idx] = b.chase ?? -1;
+      positions.push(b.p);
+      idx++;
+    }
     mesh.instanceColor.needsUpdate = true;
     this.group.add(mesh);
     this.bulbMesh = mesh;
 
-    // dark cords (one draw call)
+    // dark cords (one draw call) — banner hangers and lamp drops included
+    cordPts.push(...this.dressing.cords);
     const cordGeo = new THREE.BufferGeometry().setFromPoints(cordPts);
     const cords = new THREE.LineSegments(
       cordGeo, new THREE.LineBasicMaterial({ color: 0x1c0f12 }));
@@ -342,6 +435,13 @@ export class Tent {
     positions.forEach((_, i) => this.bulbGlow.setColor(i, this._bulbBase[i]));
     this.bulbGlow.commit();
     this.group.add(this.bulbGlow.points);
+
+    // big soft glows: pendant lamps and the popcorn warmer (one draw call)
+    const glows = this.dressing.glows;
+    this.lampGlow = makeGlowPoints(glows.map((g) => g.p), { size: 0.9, opacity: 0.5 });
+    glows.forEach((g, i) => this.lampGlow.setColor(i, color.setHex(g.color).multiplyScalar(g.size)));
+    this.lampGlow.commit();
+    this.group.add(this.lampGlow.points);
   }
 
   /** Triangle pennant banners strung across the tent interior. */
@@ -382,84 +482,24 @@ export class Tent {
     this.group.add(mesh);
   }
 
-  /** Bandstand speaker box at the centre pole — anchor for the music. */
-  #buildCenterpiece() {
-    const stand = new THREE.Group();
-    // old-timey brass speaker horn
-    const horn = new THREE.Mesh(
-      new THREE.ConeGeometry(0.22, 0.4, 14, 1, true),
-      shiny({
-        color: 0xd4af37, metalness: 1, roughness: 0.3,
-        envIntensity: 1.2, side: THREE.DoubleSide,
-      }),
-    );
-    horn.rotation.x = Math.PI / 2.6;
-    horn.position.y = 2.4;
-    const box = new THREE.Mesh(
-      new THREE.BoxGeometry(0.3, 0.3, 0.3),
-      new THREE.MeshLambertMaterial({ color: 0x7a1f33 }),
-    );
-    box.position.y = 2.15;
-    // bracket arm so the speaker visibly hangs off the centre pole
-    const arm = new THREE.Mesh(
-      new THREE.BoxGeometry(0.3, 0.05, 0.05),
-      new THREE.MeshLambertMaterial({ color: 0x3a2a1a }),
-    );
-    arm.position.set(-0.15, 2.28, 0);
-    stand.add(horn, box, arm);
-    stand.position.set(0.3, 0, 0);
-    this.group.add(stand);
-    /** attach the looping music PositionalAudio here */
-    this.musicAnchor = box;
-
-    // ring of popcorn-style floor lights around the pole base
-    const ringGeo = new THREE.TorusGeometry(0.5, 0.04, 8, 24);
-    const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffd23f, toneMapped: false }));
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.05;
-    this.group.add(ring);
-    // soft glow pooled around it
-    const pool = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: glowTexture(), color: 0xffc860, transparent: true, opacity: 0.35,
-      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
-    }));
-    pool.scale.setScalar(1.6);
-    pool.position.y = 0.12;
-    this.group.add(pool);
-  }
-
-  /** Entrance archway with parted curtains at the reserved slot. */
+  /** Entrance archway with parted curtains at the reserved slot — all of
+   *  it merged into the shared bins (it used to cost ten draw calls). */
   #buildEntrance() {
     const angle = ENTRANCE_ANGLE;
-    const g = new THREE.Group();
-    g.position.set(Math.sin(angle) * (TENT_RADIUS - 0.2), 0, -Math.cos(angle) * (TENT_RADIUS - 0.2));
-    g.rotation.y = -angle; // face centre
-
-    const curtainMat = new THREE.MeshLambertMaterial({ color: 0x5c1030, side: THREE.DoubleSide });
+    const { lit, unlit, brass } = this.bins;
+    const F = place(Math.sin(angle) * (TENT_RADIUS - 0.2), 0, -Math.cos(angle) * (TENT_RADIUS - 0.2), -angle);
+    const at = (x, y, z, o) => new THREE.Matrix4().multiplyMatrices(F, place(x, y, z, 0, o));
     for (const side of [-1, 1]) {
       // gathered curtain = squashed cylinder
-      const curtain = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 2.6, 10), curtainMat);
-      curtain.position.set(side * 0.85, 1.3, 0);
-      curtain.scale.z = 0.6;
-      g.add(curtain);
+      lit.add(new THREE.CylinderGeometry(0.28, 0.42, 2.6, 10), { matrix: at(side * 0.85, 1.3, 0, { sz: 0.6 }), color: 0x5c1030 });
       // golden rope tieback where the curtain is gathered
-      const rope = new THREE.Mesh(
-        new THREE.TorusGeometry(0.3, 0.028, 8, 18),
-        shiny({ color: 0xd4af37, metalness: 0.9, roughness: 0.45 }),
-      );
-      rope.position.set(side * 0.85, 1.15, 0);
-      rope.rotation.x = Math.PI / 2;
-      rope.scale.z = 1.4;
-      g.add(rope);
+      brass.add(new THREE.TorusGeometry(0.3, 0.028, 6, 14), {
+        matrix: at(side * 0.85, 1.15, 0, { rx: Math.PI / 2, sz: 1.4 }), color: 0xd8c8a0,
+      });
     }
-    // arch header
-    const header = new THREE.Mesh(
-      new THREE.BoxGeometry(2.6, 0.5, 0.2),
-      signPanelMaterials(signTexture('WELCOME!', { bg: '#7a1f33' }), 0x5c1030),
-    );
-    header.position.y = 2.75;
-    g.add(header);
-    this.group.add(g);
+    // arch header: dark edged board, the painted WELCOME! face unlit
+    lit.add(new THREE.BoxGeometry(2.6, 0.5, 0.2), { matrix: at(0, 2.75, 0), color: 0x5c1030 });
+    unlit.add(new THREE.PlaneGeometry(2.6, 0.5), { matrix: at(0, 2.75, 0.101), rect: this.atlas.rect('header', 1) });
   }
 
   /** Dust motes drifting in the lamplight — depth + atmosphere for ~free. */
@@ -496,10 +536,17 @@ export class Tent {
   #update(dt, t) {
     // gentle per-bulb twinkle, mirrored into the glow halos (~112 colour
     // writes per frame — negligible)
+    this.litMaterial.userData.swayTime.value = t;
+    this.dressing.update(dt, t);
     if (this.bulbMesh) {
-      const c = new THREE.Color();
+      const c = _col;
+      const step = Math.floor(t * 4);
       for (let i = 0; i < this.bulbMesh.count; i++) {
-        const tw = 0.72 + 0.28 * Math.sin(t * 2.4 + this._bulbPhase[i]);
+        const k = this._bulbChase[i];
+        // string lights twinkle; the dressing's marquee bulbs chase in threes
+        const tw = k < 0
+          ? 0.72 + 0.28 * Math.sin(t * 2.4 + this._bulbPhase[i])
+          : ((k + step) % 3 === 0 ? 1.3 : 0.55);
         c.copy(this._bulbBase[i]).multiplyScalar(tw);
         this.bulbMesh.setColorAt(i, c);
         this.bulbGlow.setColor(i, c);
@@ -521,3 +568,5 @@ export class Tent {
     }
   }
 }
+
+const _col = new THREE.Color();

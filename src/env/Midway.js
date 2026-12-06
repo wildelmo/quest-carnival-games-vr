@@ -14,9 +14,12 @@ import { CARNIVAL_PALETTE, DISPLAY_FONT } from '../core/textures.js';
  *
  * PERFORMANCE: everything out here is UNLIT MeshBasicMaterial silhouette
  * geometry plus emissive bulbs/glows — no lights are added, the tent's warm
- * interior lighting can't leak onto it, and the whole midway is ~20 draw
- * calls. three.js sorts opaque objects front-to-back, so when the wall is
- * between you and the midway its fragments die on the early depth test.
+ * interior lighting can't leak onto it. Static silhouettes merge into one
+ * dark mesh, and every painted facade (the twelve stalls, the ticket booth,
+ * the carousel roof) shares ONE canvas atlas and ONE alpha-tested mesh, so
+ * the whole midway is ~23 draw calls. Those merged meshes draw after the
+ * tent (renderOrder 1), so wherever the wall is in the way their fragments
+ * die on the early depth test.
  */
 
 const OUT = ENTRANCE_ANGLE;                 // the midway is laid out on this axis
@@ -41,6 +44,12 @@ export class Midway {
     world.scene.add(this.group);
 
     this._structures = [];   // geometries merged into the one silhouette mesh
+    this._painted = [];      // atlas-mapped facades merged into one mesh
+    // 4×4 grid of 256px tiles: stall facades, ticket booth, carousel roof
+    this._atlas = document.createElement('canvas');
+    this._atlas.width = this._atlas.height = 1024;
+    this._atlasCtx = this._atlas.getContext('2d');
+    this._nextTile = 0;
 
     this.#buildSky();
     this.#buildGround();
@@ -84,15 +93,26 @@ export class Midway {
 
     // warm "light pollution" glows on the horizon behind the attractions —
     // fake skyline bounce that makes the night feel inhabited
+    // (three quads facing the tent in one mesh, tinted by vertex colour —
+    // at 43m nobody can tell they aren't camera-facing sprites)
+    const hazes = [];
+    const hc = new THREE.Color();
     for (const [off, colr, w] of [[0, 0xa04a38, 30], [3.05, 0x7a3c4a, 24], [-1.9, 0x6a3c2a, 20]]) {
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: glowTexture(), color: colr, transparent: true, opacity: 0.34,
-        blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
-      }));
-      s.position.copy(radial(OUT + off, 43, 1.5));
-      s.scale.set(w, w * 0.34, 1);
-      this.group.add(s);
+      const q = new THREE.PlaneGeometry(w, w * 0.34);
+      q.rotateY(-(OUT + off));
+      const at = radial(OUT + off, 43, 1.5);
+      q.translate(at.x, at.y, at.z);
+      hc.setHex(colr).multiplyScalar(0.34);
+      const n = q.attributes.position.count;
+      const col = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) col.set([hc.r, hc.g, hc.b], i * 3);
+      q.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      hazes.push(q);
     }
+    this.group.add(new THREE.Mesh(mergeGeometries(hazes), new THREE.MeshBasicMaterial({
+      map: glowTexture(), vertexColors: true, transparent: true,
+      blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide,
+    })));
 
     // stars: one Points cloud on the upper dome, warm/cool colour jitter
     const N = 620;
@@ -246,10 +266,9 @@ export class Midway {
     bar.applyMatrix4(_m.makeRotationZ(Math.PI / 2));
     bar.applyMatrix4(_m.makeTranslation(0, -HUB_H * 0.45, 0));
     legs.push(bar);
-    root.add(new THREE.Mesh(
-      mergeGeometries(legs),
-      new THREE.MeshBasicMaterial({ color: STRUCTURE_COLOR }),
-    ));
+    // the legs never move: bake them into the shared silhouette mesh
+    root.updateMatrixWorld(true);
+    for (const geo of legs) this._structures.push(geo.applyMatrix4(root.matrixWorld));
 
     // --- gondolas: instanced, hang upright, gentle pendulum sway
     const body = new THREE.BoxGeometry(0.95, 0.6, 0.6);
@@ -278,13 +297,40 @@ export class Midway {
 
   /* ---------------------------------------------------------- stalls ---- */
 
+  /**
+   * Claim the next 256px atlas tile and return { ctx (translated + clipped
+   * to the tile), uv(x, y, w, h) → rect } for painting into it.
+   */
+  #tile() {
+    const i = this._nextTile++;
+    const tx = (i % 4) * 256, ty = Math.floor(i / 4) * 256;
+    const ctx = this._atlasCtx;
+    ctx.restore();                      // drop the previous tile's clip
+    ctx.save();
+    ctx.translate(tx, ty);
+    ctx.beginPath(); ctx.rect(0, 0, 256, 256); ctx.clip();
+    const uv = (x = 0, y = 0, w = 256, h = 256, inset = 2) => ({
+      u0: (tx + x + inset) / 1024, u1: (tx + x + w - inset) / 1024,
+      v0: 1 - (ty + y + h - inset) / 1024, v1: 1 - (ty + y + inset) / 1024,
+    });
+    return { ctx, uv };
+  }
+
+  /** Remap a geometry's 0..1 UVs into an atlas rect and queue it for the
+   *  merged facade mesh. */
+  #paint(geo, r) {
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) {
+      uv.setXY(i, r.u0 + uv.getX(i) * (r.u1 - r.u0), r.v0 + uv.getY(i) * (r.v1 - r.v0));
+    }
+    this._painted.push(geo);
+  }
+
   /** One painted night-stall facade: striped awning, glowing counter,
-   *  silhouette wares, painted bulb string. All the light is in the paint. */
+   *  silhouette wares, painted bulb string. All the light is in the paint.
+   *  Returns the atlas rect it was painted into. */
   #stallTexture(sign, hueA, hueB) {
-    const c = document.createElement('canvas');
-    c.width = 256; c.height = 256;
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, 256, 256);
+    const { ctx, uv } = this.#tile();
     // body silhouette
     ctx.fillStyle = '#131623';
     ctx.fillRect(24, 88, 208, 168);
@@ -326,9 +372,7 @@ export class Midway {
       ctx.fillStyle = ['#ffd23f', '#ff5d73', '#2ee6d0'][i % 3];
       ctx.beginPath(); ctx.arc(24 + i * 26, 100, 3.4, 0, Math.PI * 2); ctx.fill();
     }
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
+    return uv();
   }
 
   #buildStalls() {
@@ -355,16 +399,10 @@ export class Midway {
     for (const d of defs) {
       const a = OUT + d.off;
       const p = radial(a, d.d);
-      const mesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(3.4, 3.4),
-        new THREE.MeshBasicMaterial({
-          map: this.#stallTexture(d.sign, d.a, d.b),
-          transparent: true, alphaTest: 0.5, fog: false, side: THREE.DoubleSide,
-        }),
-      );
-      mesh.position.set(p.x, 1.7, p.z);
-      mesh.rotation.y = -a;                // face the tent
-      this.group.add(mesh);
+      const plane = new THREE.PlaneGeometry(3.4, 3.4);
+      plane.rotateY(-a);                   // face the tent
+      plane.translate(p.x, 1.7, p.z);
+      this.#paint(plane, this.#stallTexture(d.sign, d.a, d.b));
       // warm pool of light at each counter
       this._bigGlows.push({ p: radial(a, d.d - 0.3, 1.5), color: 0xffb35c, size: 1 });
       stallTops.push(radial(a, d.d - 0.2, 3.1));
@@ -396,17 +434,14 @@ export class Midway {
     root.position.copy(radial(A, D));
     this.group.add(root);
     const dark = new THREE.MeshBasicMaterial({ color: STRUCTURE_COLOR });
-    const platform = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.8, 0.3, 14), dark);
-    platform.position.y = 0.3;
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 3.4, 8), dark);
-    pole.position.y = 1.9;
-    const roofTex = this.#stripedRoofTexture('#5a2034', '#3c3448');
-    const roof = new THREE.Mesh(
-      new THREE.ConeGeometry(3.1, 1.5, 12),
-      new THREE.MeshBasicMaterial({ map: roofTex, fog: false }),
+    const at = root.position;
+    this._structures.push(
+      new THREE.CylinderGeometry(2.6, 2.8, 0.3, 14).translate(at.x, 0.3, at.z),
+      new THREE.CylinderGeometry(0.09, 0.11, 3.4, 8).translate(at.x, 1.9, at.z),
     );
-    roof.position.y = 4.1;
-    root.add(platform, pole, roof);
+    const roof = new THREE.ConeGeometry(3.1, 1.5, 12);
+    roof.translate(at.x, 4.1, at.z);
+    this.#paint(roof, this.#stripedRoofTexture('#5a2034', '#3c3448'));
 
     // rotating rotor: 6 pony poles + a ring of bulbs under the eave
     this.carouselRotor = new THREE.Group();
@@ -439,18 +474,14 @@ export class Midway {
     this._bigGlows.push({ p: radial(A, D, 1.6), color: 0xffc07a, size: 1.2 });
   }
 
-  /** dim striped cone-roof canvas for distant attractions */
+  /** dim striped cone-roof canvas for distant attractions (an atlas strip) */
   #stripedRoofTexture(colA, colB) {
-    const c = document.createElement('canvas');
-    c.width = 256; c.height = 32;
-    const ctx = c.getContext('2d');
+    const { ctx, uv } = this.#tile();
     for (let i = 0; i < 16; i++) {
       ctx.fillStyle = i % 2 ? colA : colB;
       ctx.fillRect(i * 16, 0, 16, 32);
     }
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
+    return uv(0, 0, 256, 32, 0);
   }
 
   /* ---------------------------------------------------- high striker ---- */
@@ -536,10 +567,7 @@ export class Midway {
     }
 
     // ticket booth silhouette beside the path, its window lit
-    const bc = document.createElement('canvas');
-    bc.width = 128; bc.height = 192;
-    const bctx = bc.getContext('2d');
-    bctx.clearRect(0, 0, 128, 192);
+    const { ctx: bctx, uv: boothUV } = this.#tile();
     bctx.fillStyle = '#1a1526';
     bctx.fillRect(20, 40, 88, 152);
     bctx.beginPath();                        // onion-dome cap
@@ -556,18 +584,11 @@ export class Midway {
     bctx.font = `20px ${DISPLAY_FONT}`;
     bctx.textAlign = 'center';
     bctx.fillText('TICKETS', 64, 70);
-    const btex = new THREE.CanvasTexture(bc);
-    btex.colorSpace = THREE.SRGBColorSpace;
-    const booth = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.7, 2.55),
-      new THREE.MeshBasicMaterial({
-        map: btex, transparent: true, alphaTest: 0.5, fog: false, side: THREE.DoubleSide,
-      }),
-    );
     const bp = radial(OUT - 0.28, 12.4);
-    booth.position.set(bp.x, 1.27, bp.z);
-    booth.rotation.y = -(OUT - 0.28);
-    this.group.add(booth);
+    const booth = new THREE.PlaneGeometry(1.7, 2.55);
+    booth.rotateY(-(OUT - 0.28));
+    booth.translate(bp.x, 1.27, bp.z);
+    this.#paint(booth, boothUV(0, 0, 128, 192));
     this._bigGlows.push({ p: new THREE.Vector3(bp.x, 1.3, bp.z), color: 0xffb35c, size: 0.8 });
   }
 
@@ -755,14 +776,30 @@ export class Midway {
   /* ------------------------------------------------------- assembly ---- */
 
   #commitStructures() {
-    // rope posts, lantern poles etc — one dark mesh
+    // wheel legs, carousel deck, rope posts, lantern poles — one dark mesh.
+    // renderOrder 1: drawn after the tent, so the wall depth-rejects it
     if (this._structures.length) {
-      this.group.add(new THREE.Mesh(
-        mergeGeometries(this._structures),
-        new THREE.MeshBasicMaterial({ color: 0x1c1a22 }),
-      ));
+      const sil = new THREE.Mesh(
+        mergeGeometries(this._structures.map((g) => (g.index ? g.toNonIndexed() : g))
+          .map((g) => { for (const k of Object.keys(g.attributes)) if (k !== 'position') g.deleteAttribute(k); return g; })),
+        new THREE.MeshBasicMaterial({ color: STRUCTURE_COLOR }),
+      );
+      sil.renderOrder = 1;
+      this.group.add(sil);
       this._structures = [];
     }
+    // every painted facade in one alpha-tested mesh
+    this._atlasCtx.restore();
+    const atlasTex = new THREE.CanvasTexture(this._atlas);
+    atlasTex.colorSpace = THREE.SRGBColorSpace;
+    const facades = new THREE.Mesh(
+      mergeGeometries(this._painted.map((g) => (g.index ? g.toNonIndexed() : g))
+        .map((g) => { g.deleteAttribute('normal'); return g; })),
+      new THREE.MeshBasicMaterial({ map: atlasTex, alphaTest: 0.5, fog: false, side: THREE.DoubleSide }),
+    );
+    facades.renderOrder = 1;
+    this.group.add(facades);
+    this._painted = [];
     // warm glow pools (stall counters, lanterns, ticket window, wheel hub)
     const big = makeGlowPoints(this._bigGlows.map((o) => o.p), { size: 2.2, opacity: 0.4 });
     big.points.material.fog = false;

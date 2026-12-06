@@ -67,7 +67,7 @@ initEnvironment(world.renderer);
 
 world.physics.boundsRadius = TENT_RADIUS - 0.2;
 
-const tent = new Tent(world);
+const tent = new Tent(world, locomotion);
 // the night midway outside — visible through the doorway and wall windows
 const midway = new Midway(world, audio);
 

@@ -106,8 +106,17 @@ export class Locomotion {
       return;
     }
     const nx = _head.x + dx, nz = _head.z + dz;
-    if (this.#positionAllowed(nx, _head.z)) rig.position.x += dx;
-    if (this.#positionAllowed(_head.x, nz)) rig.position.z += dz;
+    let mx = this.#positionAllowed(nx, _head.z) ? dx : 0;
+    let mz = this.#positionAllowed(_head.x, nz) ? dz : 0;
+    // each axis alone can pass while the diagonal step lands inside a
+    // ROTATED blocker's corner — and once inside, the escape rule above
+    // lets the player walk through everything (walls included). Keep only
+    // the larger axis in that case so they slide along the edge instead.
+    if (mx && mz && !this.#positionAllowed(_head.x + mx, _head.z + mz)) {
+      if (Math.abs(dx) >= Math.abs(dz)) mz = 0; else mx = 0;
+    }
+    rig.position.x += mx;
+    rig.position.z += mz;
   }
 
   #updateXR(dt) {

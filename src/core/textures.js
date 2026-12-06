@@ -552,6 +552,52 @@ export function floorVignetteTexture() {
   return tex;
 }
 
+/**
+ * Baked floor light map for a circular floor of `radius` metres, meant to
+ * be drawn with "modulate ×2" blending (dst · src · 2): mid-grey #808080
+ * leaves the boards untouched, brighter texels lift them, darker ones
+ * shade them. So the plank texture and its sheen stay intact underneath
+ * — it reads as LIGHT falling on the wood, not paint over it.
+ *
+ * `blobs` are soft elliptical gradients in world metres on the XZ plane:
+ * { x, z, r | (rx, rz, rot), color: [r, g, b], a } — a warm colour with
+ * some alpha is a light pool, a near-black one a contact shadow. The rim
+ * darkens toward the wall (bounce-light falloff) like floorVignetteTexture.
+ * Canvas X = world x, canvas Y = world z (CircleGeometry rotated −90° on X).
+ */
+export function floorLightMapTexture(radius, blobs = [], size = 1024) {
+  const [c, ctx] = makeCanvas(size, size);
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+  const px = size / (radius * 2);
+  for (const b of blobs) {
+    const rx = (b.rx ?? b.r) * px, rz = (b.rz ?? b.r) * px;
+    const [r, g, bl] = b.color;
+    ctx.save();
+    ctx.translate((b.x + radius) * px, (b.z + radius) * px);
+    ctx.rotate(b.rot ?? 0);
+    ctx.scale(rx, rz);
+    const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    grad.addColorStop(0, `rgba(${r},${g},${bl},${b.a})`);
+    grad.addColorStop(0.45, `rgba(${r},${g},${bl},${b.a * 0.62})`);
+    grad.addColorStop(1, `rgba(${r},${g},${bl},0)`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+  }
+  // falloff toward the wall, where the lamps don't reach
+  const half = size / 2;
+  const rim = ctx.createRadialGradient(half, half, half * 0.5, half, half, half * 0.95);
+  rim.addColorStop(0, 'rgba(30,14,16,0)');
+  rim.addColorStop(0.55, 'rgba(30,14,16,0.3)');
+  rim.addColorStop(1, 'rgba(30,14,16,0.62)');
+  ctx.fillStyle = rim;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export const CARNIVAL_PALETTE = [
   0xe02249, 0xffd23f, 0x3aa0ff, 0x7ac74f, 0xff8c1a, 0xb14fc9, 0x2ee6d0, 0xff5d73,
 ];
