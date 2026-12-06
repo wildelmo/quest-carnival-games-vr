@@ -74,15 +74,16 @@ export const HOW_TO_PLAY = {
     ],
     footer: 'First shot starts the clock · RESET = new round',
   },
-  // PROVISIONAL — written ahead of the Milk Bottles booth landing; check
-  // the numbers against the real game (and its counter layout for `x`).
+  // the ball-return spout stands at the left end of the tray (x ≈ -1.05),
+  // so this card sits further out than the default to stay clear of it
   'MILK BOTTLES': {
+    x: -1.58,
     steps: [
       { icon: 'grab', title: 'GRAB A BALL', sub: { xr: 'squeeze grip at the tray', desktop: 'click a ball' } },
-      { icon: 'throw', title: 'THROW AT THE STACK', sub: { xr: 'swing your arm, let go', desktop: 'click again to throw' } },
-      { icon: 'bottles', title: 'KNOCK EM ALL OFF', sub: 'clear the stand to score' },
+      { icon: 'throw', title: 'THROW AT THE BASE', sub: { xr: 'swing hard, let go', desktop: 'click again to throw' } },
+      { icon: 'bottles', title: 'KNOCK EM CLEAN OFF', sub: '10 a bottle · tipped over is not off' },
     ],
-    footer: 'First throw starts the clock · RESET = new round',
+    footer: 'Clear a stand +30 · all three +100 · RESET = new round',
   },
 };
 

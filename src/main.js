@@ -18,7 +18,6 @@ import { initEnvironment } from './core/environment.js';
 import { loadFonts } from './core/textures.js';
 import { Tent, TENT_RADIUS, PAD_RADIUS } from './env/Tent.js';
 import { Midway } from './env/Midway.js';
-import { ComingSoonBooth } from './components/BoothBase.js';
 import { ExitBell } from './components/ExitBell.js';
 import { BallTossGame } from './games/BallTossGame.js';
 import { BalloonDartGame } from './games/BalloonDartGame.js';
@@ -29,6 +28,7 @@ import { Session } from './core/Session.js';
 import { FirstTimeHints } from './core/FirstTimeHints.js';
 import { SettingsBoard } from './components/SettingsBoard.js';
 import { HowToPlacards } from './components/HowToPlacards.js';
+import { MilkBottlesGame } from './games/MilkBottlesGame.js';
 
 /**
  * Carnival Arcade VR — entry point.
@@ -108,8 +108,8 @@ const games = [
   new ShootingGalleryGame(deps, galleryPad),
 ];
 
-// ---- future booths: decorated placeholders keep the tent feeling full ----
-new ComingSoonBooth(world, tent.getPad(3), 'MILK BOTTLES');
+// ---- the fifth booth, on the pad left of the entrance ----
+games.push(new MilkBottlesGame(deps, tent.getPad(3)));
 
 await splash.step(0.55, 'tuning the calliope…');
 
