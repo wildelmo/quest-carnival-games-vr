@@ -147,6 +147,12 @@ export class RingTossGame extends MiniGame {
   constructor(deps, pad) {
     super(deps, 60);
     this.readyStatus = 'THROW A RING TO START';
+    // ringers are rare (25, gold bottles 100): one ringer is a bronze.
+    // Throws come seconds apart, so a streak is two ringers within 8 s
+    this.gameId = 'ringtoss';
+    this.medals = [25, 100, 225];
+    this.comboWindow = 8;
+    this.comboStep = 1;
 
     this.booth = new BoothBase(deps, {
       name: 'RING TOSS',
@@ -354,11 +360,6 @@ export class RingTossGame extends MiniGame {
   }
 
   /* -------------------------------------------------------- gameplay ---- */
-
-  onRoundEnd(reason) {
-    this.booth.scoreboard.setStatus(
-      reason === 'rings' ? 'OUT OF RINGS! PRESS RESET' : 'TIME UP! PRESS RESET');
-  }
 
   /** RESET: the attendant sweeps every loose ring back into the bucket */
   onResetRound() {

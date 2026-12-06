@@ -123,6 +123,12 @@ export class ShootingGalleryGame extends MiniGame {
   constructor(deps, pad) {
     super(deps, 40);
     this.readyStatus = 'GRAB A GUN + SHOOT';
+    // fast tempo: hits land several a second, so streaks need a tight
+    // window and four hits per step; medals sit above the monkey's claps
+    this.gameId = 'gallery';
+    this.medals = [150, 450, 900];
+    this.comboWindow = 1;
+    this.comboStep = 4;
     const { world, audio } = deps;
     this.sfx = new ShootingGalleryAudio(audio, world.scene);
 
@@ -1150,7 +1156,6 @@ export class ShootingGalleryGame extends MiniGame {
 
   onRoundEnd() {
     this._statusFlashUntil = 0;
-    this.booth.scoreboard.setStatus('TIME UP! PRESS RESET');
     // the monkey applauds the effort — generously for a hot round
     this.#celebrate(this.score >= 250 ? 6 : this.score > 0 ? 3 : 1, this.score >= 250);
   }

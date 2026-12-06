@@ -6,6 +6,7 @@ import {
 import { shiny, makeGlowPoints } from '../core/environment.js';
 import { Scoreboard } from './Scoreboard.js';
 import { PushButton } from './PushButton.js';
+import { BoothBell } from './BoothBell.js';
 
 /**
  * BoothBase — the reusable carnival stall every mini-game is built on.
@@ -18,10 +19,28 @@ import { PushButton } from './PushButton.js';
  *
  * Local space: booth faces +Z (toward the player). The counter runs along
  * X at z = depth/2. `getPad()` placement rotates the whole group.
+ *
+ * SHOW API (driven by MiniGame — games rarely need to touch it):
+ *   booth.setMarqueeMode(mode, holdSeconds?)
+ *       'idle'   the classic warm 3-phase chase (default)
+ *       'urgent' fast red alternating blink — the last seconds of a round
+ *       'win'    rainbow racing chase — an earned celebration
+ *       With holdSeconds the ring drops back to 'idle' afterwards.
+ *   booth.marqueeMode                  current mode
+ *   booth.flashMarquee(strength = 1)   every bulb kicks to white-gold and
+ *                                      decays in ~0.3 s, over any mode
+ *   booth.strikeBell(count, { interval, strength })
+ *                                      ring the brass result bell
+ *   booth.bell                         the BoothBell (bell.worldPosition(v))
+ *   booth.celebrationPoint(out)        world point just above the counter,
+ *                                      centred — where confetti bursts from
+ * Bulbs are tiny emitters, so even 'urgent' never flashes the field of view.
  */
 
 const COUNTER_HEIGHT = 0.95;
 const _c1 = new THREE.Color();
+const _c2 = new THREE.Color();
+const MARQUEE_MODES = new Set(['idle', 'urgent', 'win']);
 
 export class BoothBase {
   /**
@@ -87,8 +106,19 @@ export class BoothBase {
     this.resetButton.group.position.copy(rb);
     this.group.add(this.resetButton.group);
 
-    // marquee chase animation
-    world.onUpdate((dt, t) => this.#updateMarquee(t));
+    // marquee chase animation (mode-driven, see setMarqueeMode)
+    this._marqueeMode = 'idle';
+    this._marqueeHoldUntil = 0;
+    this._marqueeFlash = 0;
+    this._marqueeT = 0;
+    world.onUpdate((dt, t) => this.#updateMarquee(dt, t));
+
+    // the brass result bell on the front-right post, facing the player.
+    // Booths whose post is crowded can move it with opts.bellLocal.
+    this.bell = new BoothBell(deps, { pitch: opts.bellPitch ?? 1 });
+    this.bell.group.position.copy(opts.bellLocal
+      ?? new THREE.Vector3(this.width / 2 - 0.06, 2.2, this.depth / 2 - 0.06 + 0.045));
+    this.group.add(this.bell.group);
 
     // physics: players can't walk into the booth
     if (opts.pad) {
@@ -100,6 +130,25 @@ export class BoothBase {
   }
 
   get counterHeight() { return COUNTER_HEIGHT; }
+
+  /* ------------------------------------------------------ show API ---- */
+
+  get marqueeMode() { return this._marqueeMode; }
+
+  setMarqueeMode(mode, holdSeconds = 0) {
+    this._marqueeMode = MARQUEE_MODES.has(mode) ? mode : 'idle';
+    this._marqueeHoldUntil = holdSeconds > 0 ? this._marqueeT + holdSeconds : 0;
+  }
+
+  flashMarquee(strength = 1) {
+    this._marqueeFlash = Math.min(1, Math.max(this._marqueeFlash, strength));
+  }
+
+  strikeBell(count = 1, opts) { this.bell.strike(count, opts); }
+
+  celebrationPoint(out = new THREE.Vector3()) {
+    return this.group.localToWorld(out.set(0, COUNTER_HEIGHT + 1.2, this.depth / 2 - 0.4));
+  }
 
   /** world-space point centred on the counter top (for trays, dart racks…) */
   counterAnchor() {
@@ -245,14 +294,37 @@ export class BoothBase {
     marquee.add(this._marqueeGlow.points);
   }
 
-  #updateMarquee(t) {
+  #updateMarquee(dt, t) {
     const bulbs = this._marqueeBulbs;
     if (!bulbs) return;
-    // classic 3-phase chase: every third bulb bright, pattern advancing
-    for (let i = 0; i < bulbs.count; i++) {
-      const k = 0.5 + 0.5 * Math.sin(((i % 3) / 3 - t * 1.6) * Math.PI * 2);
-      const v = 0.3 + 0.7 * k * k;
-      _c1.setRGB(v, v * 0.88, v * 0.62);
+    this._marqueeT = t;
+    if (this._marqueeHoldUntil && t >= this._marqueeHoldUntil) {
+      this._marqueeHoldUntil = 0;
+      this._marqueeMode = 'idle';
+    }
+    const mode = this._marqueeMode;
+    const flash = this._marqueeFlash;
+    if (flash > 0) this._marqueeFlash = Math.max(0, flash - dt * 3.2);
+    const n = bulbs.count;
+    // urgent alternates neighbouring bulb PAIRS (pts go top/bottom per x)
+    const urgentPhase = Math.floor(t * 4) & 1;
+    for (let i = 0; i < n; i++) {
+      if (mode === 'urgent') {
+        const on = ((i >> 1) & 1) === urgentPhase;
+        const v = on ? 1 : 0.12;
+        _c1.setRGB(v, v * 0.2, v * 0.1);
+      } else if (mode === 'win') {
+        // rainbow racing round the ring, with a fast sparkle chase on top
+        const hue = (i / n * 2 - t * 0.9) % 1;
+        const k = 0.5 + 0.5 * Math.sin(((i % 4) / 4 - t * 4) * Math.PI * 2);
+        _c1.setHSL(hue < 0 ? hue + 1 : hue, 1, 0.3 + 0.35 * k);
+      } else {
+        // classic 3-phase chase: every third bulb bright, pattern advancing
+        const k = 0.5 + 0.5 * Math.sin(((i % 3) / 3 - t * 1.6) * Math.PI * 2);
+        const v = 0.3 + 0.7 * k * k;
+        _c1.setRGB(v, v * 0.88, v * 0.62);
+      }
+      if (flash > 0) _c1.lerp(_c2.setRGB(1, 0.95, 0.75), flash);
       bulbs.setColorAt(i, _c1);
       this._marqueeGlow.setColor(i, _c1);
     }

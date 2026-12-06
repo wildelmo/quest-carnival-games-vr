@@ -49,6 +49,10 @@ export class BallTossGame extends MiniGame {
   constructor(deps, pad) {
     super(deps, 45);
     this.readyStatus = 'THROW A BALL TO START';
+    // 20 dolls at 10–40 + a 150 clear bonus (650 before combos): bronze is
+    // a handful of bottom-row knocks, gold needs most of the wall, quickly
+    this.gameId = 'balltoss';
+    this.medals = [100, 250, 500];
     const { world, audio, grabbables } = deps;
 
     // the booth's sandbag-on-doll voice (see BallTossAudio)
@@ -235,7 +239,7 @@ export class BallTossGame extends MiniGame {
       if (this.state === 'running') {
         this.addScore(target.points, target.worldPos);
         if (this._downCount >= ROWS * COLS) {
-          this.score += CLEAR_BONUS;
+          this.addScore(CLEAR_BONUS, null, { combo: false });
           this.endRound('cleared');
         }
       }
@@ -422,9 +426,8 @@ export class BallTossGame extends MiniGame {
     this.booth.scoreboard.setStatus('KNOCK  EM  DOWN!');
   }
 
-  onRoundEnd(reason) {
-    this.booth.scoreboard.setStatus(
-      reason === 'cleared' ? 'CLEARED! PRESS RESET' : 'TIME UP! PRESS RESET');
+  onRoundEnd() {
+    // (the base class runs the results beat on the scoreboard)
     // knocked dolls stay down — the wall is only re-raised when the player
     // presses RESET for the next round (see onResetRound).
   }

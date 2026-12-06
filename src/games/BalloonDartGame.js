@@ -57,6 +57,9 @@ export class BalloonDartGame extends MiniGame {
   constructor(deps, pad) {
     super(deps, 40);
     this.readyStatus = 'THROW A DART TO START';
+    // 35 balloons (3 gold) + a 200 clear bonus: a first-timer pops ~10
+    this.gameId = 'darts';
+    this.medals = [100, 250, 450];
     const { world } = deps;
 
     this.booth = new BoothBase(deps, {
@@ -271,11 +274,6 @@ export class BalloonDartGame extends MiniGame {
     this.booth.scoreboard.setStatus('POP  THE  BALLOONS!');
   }
 
-  onRoundEnd(reason) {
-    this.booth.scoreboard.setStatus(
-      reason === 'cleared' ? 'CLEARED! PRESS RESET' : 'TIME UP! PRESS RESET');
-  }
-
   /** RESET: the attendant re-racks every loose dart, then re-inflates */
   onResetRound() {
     this.booth.scoreboard.setStatus('RE-INFLATING…');
@@ -316,9 +314,9 @@ export class BalloonDartGame extends MiniGame {
     this.deps.audio.playPop(popPos.clone());
     this.#burstShards(popPos, balloon.mesh.material.color);
     if (this.state === 'running') {
-      this.addScore(balloon.points, null);
+      this.addScore(balloon.points, popPos);
       if (this.balloons.every(b => !b.alive)) {
-        this.score += CLEAR_BONUS;
+        this.addScore(CLEAR_BONUS, null, { combo: false });
         this.endRound('cleared');
       }
     }

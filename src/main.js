@@ -11,6 +11,9 @@ import { Hands } from './core/Hands.js';
 import { Comfort } from './core/Comfort.js';
 import { MusicControl } from './core/MusicControl.js';
 import { settings } from './core/settings.js';
+import { Progress } from './core/Progress.js';
+import { Events } from './core/Events.js';
+import { Effects } from './core/Effects.js';
 import { initEnvironment } from './core/environment.js';
 import { loadFonts } from './core/textures.js';
 import { Tent, TENT_RADIUS, PAD_RADIUS } from './env/Tent.js';
@@ -68,8 +71,15 @@ const tent = new Tent(world);
 // the night midway outside — visible through the doorway and wall windows
 const midway = new Midway(world, audio);
 
+// game-feel + progression core: persistent record (best scores, tickets,
+// prizes), a tiny event bus the booths report rounds on, and pooled
+// world-space effects (score popups, confetti, sparks)
+const progress = new Progress();
+const events = new Events();
+const fx = new Effects(world);
+
 /** everything a booth needs, in one bag */
-const deps = { world, input, audio, grabbables, locomotion, shadows };
+const deps = { world, input, audio, grabbables, locomotion, shadows, fx, progress, events };
 
 // ---- live games (pads 0..5 ring the tent) -------------------------------
 // The shooting gallery is a DOUBLE-WIDE booth: it takes both of the old
@@ -175,4 +185,5 @@ world.start();
 window.__carnival = {
   world, games, tent, midway, input, deps, exitBell, exitExperience,
   hands, comfort, musicControl, settings, gripTuner, gunTuner,
+  fx, progress, events,
 };
