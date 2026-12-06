@@ -7,6 +7,7 @@ import { shiny, makeGlowPoints } from '../core/environment.js';
 import { Scoreboard } from './Scoreboard.js';
 import { PushButton } from './PushButton.js';
 import { BoothBell } from './BoothBell.js';
+import { TicketDispenser } from './TicketDispenser.js';
 
 /**
  * BoothBase — the reusable carnival stall every mini-game is built on.
@@ -34,6 +35,9 @@ import { BoothBell } from './BoothBell.js';
  *   booth.bell                         the BoothBell (bell.worldPosition(v))
  *   booth.celebrationPoint(out)        world point just above the counter,
  *                                      centred — where confetti bursts from
+ *   booth.dispenser                    the TicketDispenser on the counter:
+ *                                      feeds a physical strip of tickets on
+ *                                      every payout (see TicketDispenser.js)
  * Bulbs are tiny emitters, so even 'urgent' never flashes the field of view.
  */
 
@@ -45,7 +49,8 @@ const MARQUEE_MODES = new Set(['idle', 'urgent', 'win']);
 export class BoothBase {
   /**
    * @param {object} deps { world, input, audio }
-   * @param {object} opts { name, width, depth, colorA, colorB, pad, onReset }
+   * @param {object} opts { name, width, depth, colorA, colorB, pad, onReset,
+   *   dispenserLocal?, dispenserYaw?, ticketColor? }
    */
   constructor(deps, opts) {
     this.deps = deps;
@@ -119,6 +124,16 @@ export class BoothBase {
     this.bell.group.position.copy(opts.bellLocal
       ?? new THREE.Vector3(this.width / 2 - 0.06, 2.2, this.depth / 2 - 0.06 + 0.045));
     this.group.add(this.bell.group);
+
+    // the ticket dispenser: every payout feeds a real strip of tickets out
+    // of it. Default spot is the counter's LEFT end (the bell has the right
+    // post); booths with something there pass dispenserLocal (booth-local
+    // base centre on the counter top) and optionally dispenserYaw.
+    this.dispenser = new TicketDispenser(deps, this, {
+      local: opts.dispenserLocal,
+      yaw: opts.dispenserYaw,
+      color: opts.ticketColor,
+    });
 
     // physics: players can't walk into the booth
     if (opts.pad) {

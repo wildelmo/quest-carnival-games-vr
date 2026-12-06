@@ -19,6 +19,7 @@ import { loadFonts } from './core/textures.js';
 import { Tent, TENT_RADIUS, PAD_RADIUS } from './env/Tent.js';
 import { Midway } from './env/Midway.js';
 import { ExitBell } from './components/ExitBell.js';
+import { PrizeCounter } from './env/PrizeCounter.js';
 import { BallTossGame } from './games/BallTossGame.js';
 import { BalloonDartGame } from './games/BalloonDartGame.js';
 import { RingTossGame } from './games/RingTossGame.js';
@@ -110,6 +111,9 @@ const games = [
 
 // ---- the fifth booth, on the pad left of the entrance ----
 games.push(new MilkBottlesGame(deps, tent.getPad(3)));
+
+// ---- prize counter: spend tickets, collect prizes (beside the entrance) --
+const prizeCounter = new PrizeCounter(deps);
 
 await splash.step(0.55, 'tuning the calliope…');
 
@@ -221,6 +225,6 @@ world.start();
 window.__carnival = {
   world, games, tent, midway, input, deps, exitBell, exitExperience,
   hands, comfort, musicControl, settings, gripTuner, gunTuner,
-  fx, progress, events,
+  fx, progress, events, prizeCounter,
   splash, session, hints, settingsBoard, placards, locomotion, audio,
 };
