@@ -63,9 +63,9 @@ export const HOW_TO_PLAY = {
     steps: [
       { icon: 'grab', title: 'GRAB A RING', sub: { xr: 'squeeze grip at the bucket', desktop: 'click the ring bucket' } },
       { icon: 'ring', title: 'TOSS IT FLAT', sub: { xr: 'a gentle frisbee flick', desktop: 'click again to toss' } },
-      { icon: 'bottles', title: 'RING A NECK = 25', sub: 'gold bottles pay 100' },
+      { icon: 'bottles', title: 'RING A NECK = 50', sub: 'gold bottles pay 250' },
     ],
-    footer: 'First toss starts the clock · RESET = new round',
+    footer: 'Bridge two crowns 10 · leaner 2 · RESET = new round',
   },
   'SHOOTING GALLERY': {
     x: -1.3,
