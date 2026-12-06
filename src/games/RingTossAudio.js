@@ -326,6 +326,38 @@ export class RingTossAudio {
     }
   }
 
+  /**
+   * GOLD RINGER: the gold bottle keeps ringing after the landing chink and
+   * the packed crate rings with it — the neighbours it touches pick up the
+   * vibration one after another, a shimmering little glissando of real
+   * bottle voices sorted low to high. Scheduled after the ringer's own
+   * landing so the two never smear. Purely glass: no chime, no jingle.
+   * @param {number} seed the gold bottle's index
+   * @param {number[]} neighbours indices of the bottles touching it
+   */
+  crateShimmer(at, seed, neighbours) {
+    if (this.ctx.state !== 'running') return;
+    const input = this.#slot(at, 1.6);
+    let t = this.ctx.currentTime + 0.08;
+    // the gold bottle itself, ringing long and bright
+    this.#glassStrike(this.ctx, input, t, this.#voice(seed), 1.6, 0);
+    this.#glassStrike(this.ctx, input, t + 0.32, this.#voice(seed), 0.9, 0.05);
+    const order = neighbours.slice().sort((a, b) => this.#voice(a).f[0] - this.#voice(b).f[0]);
+    t += 0.14;
+    let amp = 1.0;
+    for (const s of order) {
+      this.#glassStrike(this.ctx, input, t, this.#voice(s), amp, 0.25);
+      t += 0.055 + Math.random() * 0.03;
+      amp *= 0.9;
+    }
+    // and back down, quieter, as it rings out
+    for (let k = order.length - 2; k >= 0; k -= 2) {
+      this.#glassStrike(this.ctx, input, t, this.#voice(order[k]), amp * 0.6, 0.4);
+      t += 0.07;
+      amp *= 0.85;
+    }
+  }
+
   /** The attendant's sweep dropping a ring back into the galvanised pail. */
   bucketDrop(at) {
     if (this.ctx.state !== 'running') return;

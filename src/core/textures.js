@@ -601,3 +601,311 @@ export function floorLightMapTexture(radius, blobs = [], size = 1024) {
 export const CARNIVAL_PALETTE = [
   0xe02249, 0xffd23f, 0x3aa0ff, 0x7ac74f, 0xff8c1a, 0xb14fc9, 0x2ee6d0, 0xff5d73,
 ];
+
+/* ------------------------------------------------------------ ring toss ---- */
+
+/** Four-ray star glint: a hot core with two thin tapered flares. Additive
+ *  sprites wearing it read as light catching glass, not as a blob. */
+export function sparkleTexture() {
+  const S = 64;
+  const [c, ctx] = makeCanvas(S, S);
+  ctx.clearRect(0, 0, S, S);
+  const core = ctx.createRadialGradient(32, 32, 0, 32, 32, 14);
+  core.addColorStop(0, 'rgba(255,255,255,1)');
+  core.addColorStop(0.35, 'rgba(255,250,235,0.55)');
+  core.addColorStop(1, 'rgba(255,240,210,0)');
+  ctx.fillStyle = core;
+  ctx.fillRect(0, 0, S, S);
+  ctx.globalCompositeOperation = 'lighter';
+  for (const [w, len, a, rots] of [
+    [3.2, 31, 0.95, [0, Math.PI / 2]],
+    [1.8, 19, 0.5, [Math.PI / 4, -Math.PI / 4]],
+  ]) {
+    for (const rot of rots) {
+      ctx.save();
+      ctx.translate(32, 32);
+      ctx.rotate(rot);
+      const g = ctx.createLinearGradient(-len, 0, len, 0);
+      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(0.5, `rgba(255,255,255,${a})`);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(-len, 0); ctx.lineTo(0, -w); ctx.lineTo(len, 0); ctx.lineTo(0, w);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * The ring toss back drop: a lamp-lit emerald sunburst behind the bottle
+ * field, a scalloped valance, the "RING-A-BOTTLE" ribbon banner with
+ * painted rings flying round it, and enamel PRIZE CARDS that say what
+ * every outcome is worth — the booth's way of telling a new player that
+ * something is at stake before they throw.
+ *
+ * Painted for a panel `wM` x `hM` metres whose bottom edge is the floor;
+ * `payouts` = { ringer, gold, bridge, leaner } (the game's real numbers).
+ * Everything that must be read sits in the band that clears the bottle
+ * field from the counter (roughly 1.0–2.05 m up).
+ */
+export function ringTossBackdropTexture(wM, hM, payouts) {
+  const W = 2048, H = Math.round(W * hM / wM);
+  const [c, ctx] = makeCanvas(W, H);
+  const px = W / wM;                       // pixels per metre
+  const yAt = (m) => H - m * px;           // metres above floor -> canvas y
+  const cx = W / 2;
+
+  // velvet ground: deep emerald, darker toward the edges
+  const bg = ctx.createRadialGradient(cx, yAt(1.2), 60, cx, yAt(1.2), W * 0.62);
+  bg.addColorStop(0, '#22906c');
+  bg.addColorStop(0.45, '#0f5a45');
+  bg.addColorStop(1, '#062820');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // sunburst rays from just above the field: the classic sideshow flash
+  ctx.save();
+  ctx.translate(cx, yAt(0.95));
+  const rays = 36;
+  for (let i = 0; i < rays; i++) {
+    const a0 = (i / rays) * Math.PI * 2, a1 = ((i + 0.5) / rays) * Math.PI * 2;
+    ctx.fillStyle = i % 2 ? 'rgba(255,214,120,0.10)' : 'rgba(0,30,22,0.22)';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(a0) * W, Math.sin(a0) * W);
+    ctx.lineTo(Math.cos(a1) * W, Math.sin(a1) * W);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  // the lamp pool: warm light falling on the cloth behind the glass
+  const pool = ctx.createRadialGradient(cx, yAt(1.25), 20, cx, yAt(1.25), W * 0.36);
+  pool.addColorStop(0, 'rgba(255,226,150,0.5)');
+  pool.addColorStop(0.5, 'rgba(255,196,96,0.16)');
+  pool.addColorStop(1, 'rgba(255,180,80,0)');
+  ctx.fillStyle = pool;
+  ctx.fillRect(0, 0, W, H);
+
+  // scattered painted twinkles
+  const star = (x, y, r, col) => {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const rr = i % 2 ? r * 0.28 : r;
+      const a = (i / 8) * Math.PI * 2 - Math.PI / 2;
+      ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+    }
+    ctx.closePath();
+    ctx.fill();
+  };
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 70; i++) {
+    const x = rnd() * W, y = yAt(0.9 + rnd() * 1.15);
+    // keep the banner and the prize cards clear
+    if (Math.abs(x - cx) < 0.95 * px && y < yAt(1.12) && y > yAt(2.0)) continue;
+    star(x, y, 6 + rnd() * 12, rnd() < 0.7 ? 'rgba(255,224,130,0.75)' : 'rgba(220,255,240,0.6)');
+  }
+
+  // painted rings flying round the banner, motion lines trailing
+  const ring = (x, y, r, tilt, col, ang = 0, trail = true) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    ctx.lineCap = 'round';
+    if (trail) {
+      ctx.strokeStyle = 'rgba(255,240,200,0.45)';
+      ctx.lineWidth = 4;
+      for (let k = 0; k < 3; k++) {
+        const ly = -r * tilt * 0.6 + k * r * tilt * 0.6;
+        ctx.beginPath();
+        ctx.moveTo(-r * 1.4 - k * 6, ly);
+        ctx.lineTo(-r * 2.6 - k * 14, ly);
+        ctx.stroke();
+      }
+    }
+    ctx.lineWidth = r * 0.34;
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.beginPath(); ctx.ellipse(4, 6, r, r * tilt, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = col;
+    ctx.beginPath(); ctx.ellipse(0, 0, r, r * tilt, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.lineWidth = r * 0.09;
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+    ctx.beginPath(); ctx.ellipse(0, -r * 0.06, r, r * tilt, 0, Math.PI * 1.1, Math.PI * 1.6); ctx.stroke();
+    ctx.restore();
+  };
+
+  // ---- the valance across the top: maroon band, scallops, gold tassels
+  const vTop = yAt(hM), vBot = yAt(hM - 0.13);
+  ctx.fillStyle = '#7a1420';
+  ctx.fillRect(0, vTop, W, vBot - vTop);
+  ctx.fillStyle = '#e9c14f';
+  ctx.fillRect(0, vBot - 10, W, 10);
+  const sc = 64;
+  for (let x = 0, i = 0; x < W + sc; x += sc, i++) {
+    ctx.fillStyle = i % 2 ? '#c2183c' : '#f6ead7';
+    ctx.beginPath(); ctx.arc(x, vBot, sc / 2, 0, Math.PI); ctx.fill();
+    ctx.fillStyle = '#e9c14f';
+    ctx.beginPath(); ctx.arc(x, vBot + sc / 2 + 6, 6, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // ---- ribbon banner with the title
+  const by = yAt(1.80), bw = W * 0.6, bh = 0.27 * px;
+  ctx.fillStyle = '#7a1020';
+  for (const s of [-1, 1]) {           // tails folded behind
+    ctx.beginPath();
+    ctx.moveTo(cx + s * (bw / 2 - 30), by - bh * 0.3);
+    ctx.lineTo(cx + s * (bw / 2 + 90), by - bh * 0.3);
+    ctx.lineTo(cx + s * (bw / 2 + 50), by + bh * 0.2);
+    ctx.lineTo(cx + s * (bw / 2 + 90), by + bh * 0.66);
+    ctx.lineTo(cx + s * (bw / 2 - 30), by + bh * 0.66);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const rg = ctx.createLinearGradient(0, by - bh / 2, 0, by + bh / 2);
+  rg.addColorStop(0, '#e8455f');
+  rg.addColorStop(0.5, '#c2183c');
+  rg.addColorStop(1, '#86101f');
+  ctx.fillStyle = rg;
+  ctx.beginPath();
+  ctx.moveTo(cx - bw / 2, by - bh / 2 + 18);
+  ctx.quadraticCurveTo(cx, by - bh / 2 - 34, cx + bw / 2, by - bh / 2 + 18);
+  ctx.lineTo(cx + bw / 2, by + bh / 2 + 18);
+  ctx.quadraticCurveTo(cx, by + bh / 2 - 34, cx - bw / 2, by + bh / 2 + 18);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#e9c14f';
+  ctx.lineWidth = 6;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const title = 'RING-A-BOTTLE';
+  let size = Math.round(bh * 0.66);
+  ctx.font = `${size}px ${DISPLAY_FONT}`;
+  while (ctx.measureText(title).width > bw * 0.86 && size > 30) {
+    size -= 4;
+    ctx.font = `${size}px ${DISPLAY_FONT}`;
+  }
+  ctx.save();
+  ctx.translate(cx, by - 6);
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = '#3a0a10';
+  ctx.strokeText(title, 4, 6);
+  ctx.strokeText(title, 0, 0);
+  const tg = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
+  tg.addColorStop(0, '#fff3b8');
+  tg.addColorStop(0.5, '#ffd23f');
+  tg.addColorStop(1, '#e09a1a');
+  ctx.fillStyle = tg;
+  ctx.fillText(title, 0, 0);
+  ctx.restore();
+
+  ring(cx - bw / 2 - 150, by - 70, 58, 0.42, '#ff5d73', -0.2);
+  ring(cx + bw / 2 + 170, by - 40, 50, 0.5, '#3aa0ff', 0.15);
+  ring(cx - bw / 2 - 270, by + 130, 40, 0.36, '#ffd23f', 0.1);
+  ring(cx + bw / 2 + 290, by + 150, 44, 0.45, '#7ac74f', -0.1);
+
+  // ---- prize cards: what a ringer pays
+  const card = (x, y, w, h, top, big, col, rot) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    ctx.fillRect(-w / 2 + 8, -h / 2 + 10, w, h);
+    const g = ctx.createLinearGradient(0, -h / 2, 0, h / 2);
+    g.addColorStop(0, '#fff8e6');
+    g.addColorStop(1, '#ead9b4');
+    ctx.fillStyle = g;
+    ctx.fillRect(-w / 2, -h / 2, w, h);
+    ctx.lineWidth = 9;
+    ctx.strokeStyle = col;
+    ctx.strokeRect(-w / 2 + 10, -h / 2 + 10, w - 20, h - 20);
+    ctx.fillStyle = '#2b1a10';
+    ctx.font = `${Math.round(h * 0.19)}px ${DISPLAY_FONT}`;
+    ctx.fillText(top, 0, -h * 0.23);
+    ctx.font = `${Math.round(h * 0.42)}px ${DISPLAY_FONT}`;
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = '#2b1a10';
+    ctx.strokeText(big, 0, h * 0.16);
+    ctx.fillStyle = col;
+    ctx.fillText(big, 0, h * 0.16);
+    ctx.restore();
+  };
+  const cardY = yAt(1.34), cardH = 0.33 * px, cardW = 0.6 * px;
+  card(cx - 0.4 * px, cardY, cardW, cardH, 'RINGER', String(payouts.ringer), '#0e7a5f', -0.03);
+  card(cx + 0.4 * px, cardY, cardW, cardH, 'GOLD BOTTLE', String(payouts.gold), '#c98a10', 0.03);
+
+  // a painted gold bottle wearing a ring, beside the gold card
+  const gbx = cx + 0.86 * px, gby = cardY + cardH * 0.5;
+  ctx.save();
+  ctx.translate(gbx, gby);
+  const gg = ctx.createLinearGradient(-34, 0, 34, 0);
+  gg.addColorStop(0, '#8a5a08'); gg.addColorStop(0.45, '#ffe68a'); gg.addColorStop(1, '#a8740c');
+  ctx.fillStyle = gg;
+  ctx.beginPath();
+  ctx.moveTo(-34, 0); ctx.lineTo(-34, -120); ctx.quadraticCurveTo(-34, -150, -14, -175);
+  ctx.lineTo(-11, -225); ctx.lineTo(11, -225); ctx.lineTo(14, -175);
+  ctx.quadraticCurveTo(34, -150, 34, -120); ctx.lineTo(34, 0); ctx.closePath();
+  ctx.fill();
+  ctx.lineWidth = 4; ctx.strokeStyle = '#4a3004'; ctx.stroke();
+  ctx.restore();
+  ring(gbx, gby - 165, 32, 0.38, '#ff5d73', 0, false);
+  star(gbx + 44, gby - 214, 22, '#fff6c8');
+  star(gbx - 46, gby - 118, 14, '#fff6c8');
+  // and a green one on the ringer side, for symmetry
+  const gx2 = cx - 0.86 * px;
+  ctx.save();
+  ctx.translate(gx2, gby);
+  const g2 = ctx.createLinearGradient(-34, 0, 34, 0);
+  g2.addColorStop(0, '#14462f'); g2.addColorStop(0.45, '#7fd3a6'); g2.addColorStop(1, '#1d5f40');
+  ctx.fillStyle = g2;
+  ctx.beginPath();
+  ctx.moveTo(-34, 0); ctx.lineTo(-34, -120); ctx.quadraticCurveTo(-34, -150, -14, -175);
+  ctx.lineTo(-11, -225); ctx.lineTo(11, -225); ctx.lineTo(14, -175);
+  ctx.quadraticCurveTo(34, -150, 34, -120); ctx.lineTo(34, 0); ctx.closePath();
+  ctx.fill();
+  ctx.lineWidth = 4; ctx.strokeStyle = '#06200f'; ctx.stroke();
+  ctx.fillStyle = 'rgba(246,234,215,0.9)';      // the painted white label
+  ctx.fillRect(-34, -95, 68, 38);
+  ctx.restore();
+  ring(gx2, gby - 165, 32, 0.38, '#3aa0ff', 0, false);
+
+  // the small print: the consolation payouts, and the honest rules
+  ctx.lineJoin = 'round';
+  ctx.font = `${Math.round(0.085 * px)}px ${DISPLAY_FONT}`;
+  ctx.lineWidth = 9;
+  ctx.strokeStyle = '#062820';
+  const small = `BRIDGE ${payouts.bridge}    LEANER ${payouts.leaner}`;
+  ctx.strokeText(small, cx, yAt(1.07));
+  ctx.fillStyle = '#f6ead7';
+  ctx.fillText(small, cx, yAt(1.07));
+  ctx.font = `${Math.round(0.07 * px)}px ${DISPLAY_FONT}`;
+  ctx.lineWidth = 7;
+  for (const s of [-1, 1]) {
+    const lines = s < 0 ? ['RING MUST', 'LIE FLAT!'] : ['EVERY RINGER', 'WINS TICKETS!'];
+    ctx.save();
+    ctx.translate(cx + s * 1.5 * px, yAt(1.5));
+    ctx.rotate(s * 0.05);
+    lines.forEach((l, k) => {
+      ctx.strokeText(l, 0, (k - 0.5) * 0.095 * px);
+      ctx.fillStyle = '#ffd23f';
+      ctx.fillText(l, 0, (k - 0.5) * 0.095 * px);
+    });
+    ctx.restore();
+  }
+
+  weave(ctx, W, H, 0.035);
+  grain(ctx, W, H, 6);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}

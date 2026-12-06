@@ -251,6 +251,29 @@ export class ShootingGalleryAudio {
     this.#burst(this.ctx, input, t0 + 0.12, 1500, 0.9, 0.28, 0.012);
   }
 
+  /**
+   * The operator cranking the conveyor handle for the closing rush: a
+   * wooden ratchet pawl clacking over its teeth, quickening as the crank
+   * spins up, over the low rumble of the chain taking up slack. Played
+   * from behind the cabinet where the conveyor turns.
+   */
+  crankRatchet(at) {
+    if (this.ctx.state !== 'running') return;
+    const input = this.#slot(at, 1.3);
+    let t = this.ctx.currentTime + 0.01;
+    let gap = 0.075;
+    for (let i = 0; i < 16; i++) {
+      const a = 0.32 + 0.2 * Math.min(1, i / 6);
+      this.#burst(this.ctx, input, t, 1700 + Math.random() * 300, 1.4, a, 0.008);
+      this.#burst(this.ctx, input, t + 0.002, 650, 0.9, a * 0.6, 0.012);
+      t += gap;
+      gap = Math.max(0.034, gap * 0.9);
+    }
+    // chain/gear rumble underneath
+    this.#burst(this.ctx, input, this.ctx.currentTime + 0.02, 140, 0.7, 0.35, 0.3);
+    this.audio.play('knock', { at, volume: 0.3, rate: 0.7, jitter: 0.1, refDistance: 2.6 });
+  }
+
   /** A miss thudding into the painted backdrop boards. */
   boardThunk(at) {
     if (this.ctx.state !== 'running') return;

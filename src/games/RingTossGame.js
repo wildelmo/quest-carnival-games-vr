@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MiniGame } from './registry.js';
 import { BoothBase } from '../components/BoothBase.js';
-import { CARNIVAL_PALETTE } from '../core/textures.js';
+import { CARNIVAL_PALETTE, woodTexture } from '../core/textures.js';
 import { shiny } from '../core/environment.js';
 import { RingTossAudio } from './RingTossAudio.js';
+import { RingTossDressing } from './RingTossDressing.js';
 
 /**
  * RING TOSS — the classic wall-to-wall field of glass soda bottles.
@@ -73,7 +74,18 @@ const RINGER_TOL = RING_INNER - LIP_R + 0.0035; // centre-to-axis tolerance
 const FLAT_MIN = 0.72;                // |normal.y| needed to drop over a neck
 const RING_GRAVITY = -8;              // touch light: keeps lobs aimable
 
-const RING_POINTS = 25, GOLD_POINTS = 100, GOLD_COUNT = 10;
+// ---- what a ring is worth ---------------------------------------------------
+// A RINGER stays the rare, precious prize it is on a real boardwalk; the
+// smaller payouts exist so an honest attempt reads as progress instead of
+// twenty zeros. They never combo (a streak is ringers only) and are sized
+// so a whole bucket of leaners can't buy a medal on its own.
+const RING_POINTS = 50, GOLD_POINTS = 250, GOLD_COUNT = 10;
+const LEANER_POINTS = 2;              // wedged tilted between the shoulders
+const GOLD_LEANER_POINTS = 5;         // ...and one of those shoulders is gold
+const BRIDGE_POINTS = 10;             // lying flat across the crowns (rare)
+// "how close was that?": a ring that drops through the lip plane within
+// this much of a ringer (centre-to-axis, beyond RINGER_TOL) gets told so
+const NEAR_MISS = 0.008;
 
 // ---- rigid-ring contact model ---------------------------------------------
 // the rim is sampled at RIM_N points (each a TUBE_R sphere) against the
@@ -147,12 +159,22 @@ export class RingTossGame extends MiniGame {
   constructor(deps, pad) {
     super(deps, 60);
     this.readyStatus = 'THROW A RING TO START';
-    // ringers are rare (25, gold bottles 100): one ringer is a bronze.
-    // Throws come seconds apart, so a streak is two ringers within 8 s
+    // Calibrated on simulated buckets (see #onLeaner etc. for the payouts):
+    // a bucket of leaners alone lands ~15–45 — no medal, but a few tickets
+    // instead of one; bronze wants a ringer, silver two or three, gold a
+    // GOLD ringer or a hot streak of ringers. Only ringers combo, and
+    // throws come seconds apart, so the window spans a couple of throws:
+    // two ringers back-to-back pay x2, a third x3.
     this.gameId = 'ringtoss';
-    this.medals = [25, 100, 225];
-    this.comboWindow = 8;
+    this.medals = [60, 150, 300];
+    this.comboWindow = 12;
     this.comboStep = 1;
+    this.comboMax = 3;
+    this.endReasonText = { rings: 'OUT OF RINGS!' };
+    this._ringers = 0;       // this round's ringers (ticket bonus, status)
+    this._goldRingers = 0;
+    this._flashUntil = 0;    // payout message holding the status line
+    this._statusKey = '';
 
     this.booth = new BoothBase(deps, {
       name: 'RING TOSS',
@@ -175,6 +197,13 @@ export class RingTossGame extends MiniGame {
     this.rings = [];
     this._valleys = new Map(); // valley cell -> wedged-ring stack height
 
+    // the look: glass material, glints, back drop + bulbs (see the file)
+    this.dressing = new RingTossDressing(this.booth.group, {
+      bottleH: BOTTLE_H, tableY: TABLE_Y, neckTop: NECK_TOP,
+      boothW: this.booth.width, boothD: this.booth.depth,
+      payouts: { ringer: RING_POINTS, gold: GOLD_POINTS, bridge: BRIDGE_POINTS, leaner: LEANER_POINTS },
+    });
+
     this.#buildTableAndCrates();
     this.#buildBottles();
     this.#buildBucketAndRings();
@@ -194,7 +223,7 @@ export class RingTossGame extends MiniGame {
     // under the booth's own shade
     const table = new THREE.Mesh(
       new THREE.BoxGeometry(fieldW + 0.24, TABLE_Y, fieldD + 0.24),
-      new THREE.MeshLambertMaterial({ color: 0x77502c }),
+      new THREE.MeshLambertMaterial({ map: woodTexture('#7a522d') }),
     );
     table.position.set(0, TABLE_Y / 2, centerZ);
     g.add(table);
@@ -222,9 +251,12 @@ export class RingTossGame extends MiniGame {
         );
       }
     }
+    // pale crate pine, a touch self-lit so the slats read under the glass
     const crates = new THREE.Mesh(
       mergeGeometries(walls),
-      new THREE.MeshLambertMaterial({ color: 0x9c6c3f }),
+      new THREE.MeshLambertMaterial({
+        map: woodTexture('#b07a45'), emissive: 0x3a2412, emissiveIntensity: 0.6,
+      }),
     );
     g.add(crates);
   }
@@ -238,16 +270,14 @@ export class RingTossGame extends MiniGame {
     ].map(([r, y]) => new THREE.Vector2(r, y));
     const geo = new THREE.LatheGeometry(profile, 8);
     // near-mirror roughness + env map = the whole field of glass GLINTS as
-    // you move your head, which is the making of this booth
-    const mat = shiny({ color: 0xffffff, roughness: 0.06, envIntensity: 1.35 });
+    // you move your head, which is the making of this booth; the dressing's
+    // material adds labels, glass thickness, rim light and the gold bottles
+    const mat = this.dressing.bottleMaterial();
     const mesh = new THREE.InstancedMesh(geo, mat, COLS * ROWS);
 
     const goldSet = new Set();
     while (goldSet.size < GOLD_COUNT) goldSet.add((Math.random() * COLS * ROWS) | 0);
 
-    const glass = new THREE.Color('#3f9268');   // coke-bottle green
-    const glassAlt = new THREE.Color('#4380a8'); // a few blue-glass bottles
-    const gold = new THREE.Color('#ffd23f');
     let i = 0;
     for (let row = 0; row < ROWS; row++) {
       for (let col = 0; col < COLS; col++) {
@@ -257,7 +287,6 @@ export class RingTossGame extends MiniGame {
         _m1.setPosition(x, TABLE_Y, z);
         mesh.setMatrixAt(i, _m1);
         const isGold = goldSet.has(i);
-        mesh.setColorAt(i, isGold ? gold : (Math.random() < 0.12 ? glassAlt : glass));
         this.bottles.push({
           x, z, gold: isGold,
           idx: i, // seeds this bottle's own glass pitch in RingTossAudio
@@ -268,10 +297,11 @@ export class RingTossGame extends MiniGame {
       }
     }
     mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    this.dressing.paintBottles(mesh, this.bottles);
     // three culls instanced meshes by the BASE geometry's bounds — never cull
     mesh.frustumCulled = false;
     this.booth.group.add(mesh);
+    this.dressing.buildGlints(this.bottles);
   }
 
   #buildBucketAndRings() {
@@ -316,6 +346,10 @@ export class RingTossGame extends MiniGame {
         lipSup: 0,                   // crown supports this substep (bridging)
         playerSide: false,           // resting where the player can re-grab it
         anim: null,                  // lerp/wobble/ringer animation state
+        // outcome bookkeeping for this flight (feedback only, never physics)
+        touchedGlass: false,         // any bottle contact -> a miss is a bounce-out
+        lastGlass: new THREE.Vector3(), // booth-local point of the last glass hit
+        crossed: false,              // first drop through the lip plane judged
         bucketSlot: this.#bucketSlot(i),
         grab: null,
         _qPrev: null, _wEst: null, _qT: -1, // wrist-spin estimate while held
@@ -364,6 +398,11 @@ export class RingTossGame extends MiniGame {
   /** RESET: the attendant sweeps every loose ring back into the bucket */
   onResetRound() {
     this.booth.scoreboard.setStatus('COLLECTING RINGS…');
+    this._ringers = this._goldRingers = 0;
+    this._flashUntil = 0;
+    this._statusKey = '';
+    this.dressing.clearMarks();
+    this.dressing.cheer('idle');
     for (const b of this.bottles) b.ringsOn = 0;
     this._valleys.clear();
     let slot = 0;
@@ -392,6 +431,8 @@ export class RingTossGame extends MiniGame {
     ring.contacts = 0;
     ring.airTime = 0;
     ring.lastSnd = 0;
+    ring.touchedGlass = false;
+    ring.crossed = false;
     ring.p.copy(ring.mesh.position);
     this.booth.group.worldToLocal(ring.p);
     ring.v.copy(vel).applyQuaternion(this._invQuat);
@@ -442,6 +483,163 @@ export class RingTossGame extends MiniGame {
     ring._qT = t;
   }
 
+  /* ------------------------------------------------- outcomes + feedback */
+  // Every way a ring can come to rest is judged here, called from the
+  // physics at the moment it happens. None of this feeds back into flight.
+
+  onRoundStart() {
+    this._ringers = this._goldRingers = 0;
+    this._flashUntil = 0;
+    this._statusKey = '';
+  }
+
+  /**
+   * A real ring toss hands over a prize per ringer, so on top of the
+   * house formula every ringer pays a couple of tickets and a gold one a
+   * fistful. A round of leaners still pays more than the 1-ticket "thanks
+   * for playing" a zero round gets.
+   */
+  ticketsFor(score, medal, isNewBest) {
+    return super.ticketsFor(score, medal, isNewBest) +
+      2 * this._ringers + 6 * this._goldRingers;
+  }
+
+  /** RINGER — the whole booth goes off; a gold one, more so */
+  #onRinger(bottle, at) {
+    const before = this.score;
+    if (!this.addScore(bottle.points, at)) return;
+    const gained = this.score - before;
+    const gold = bottle.gold;
+    this._ringers++;
+    if (gold) this._goldRingers++;
+    const fx = this.deps.fx;
+    const booth = this.booth;
+    _v1.copy(at);
+    _v1.y += 0.16;
+    fx?.popup(_v1, gold ? 'GOLD RINGER!' : 'RINGER!', {
+      color: gold ? 0xffd23f : 0x7dffb6, size: gold ? 1.35 : 1.1, life: gold ? 2.4 : 1.8, rise: 0.45,
+    });
+    this.dressing.markRinger(bottle.x, bottle.z, gold, RINGED_Y);
+    this.dressing.cheer(gold ? 'gold' : 'ringer', gold ? 6 : 3);
+    booth.setMarqueeMode('win', gold ? 6 : 3);
+    booth.flashMarquee(1);
+    // the attendant rings the booth bell for every ringer
+    booth.strikeBell(gold ? 5 : 2, { strength: gold ? 1 : 0.85, interval: gold ? 0.26 : 0.34 });
+    if (gold) {
+      // the struck gold bottle sets its whole crate singing
+      const seeds = [];
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          const n = this.bottles[bottle.idx + dr * COLS + dc];
+          if ((dr || dc) && n && Math.abs((n.idx % COLS) - (bottle.idx % COLS)) <= 1) seeds.push(n.idx);
+        }
+      }
+      this.sfx.crateShimmer(at, bottle.idx, seeds);
+      if (fx) {
+        // a low fountain off the bottle, so it stays in view over the field
+        fx.confetti(at, { count: 90, spread: 0.6, speed: 0.55 });
+        fx.sparks(at, { count: 24, color: 0xffd23f, speed: 1.4 });
+        for (const sx of [-1, 1]) {
+          booth.group.localToWorld(_v1.set(sx * (booth.width / 2 - 0.2), 2.0, booth.depth / 2 - 0.3));
+          fx.confetti(_v1, { count: 50, spread: 0.6, speed: 0.6 });
+        }
+      }
+    } else if (fx) {
+      fx.sparks(at, { count: 16, color: 0x9dffc8, speed: 1.1 });
+    }
+    this.#flash(gold ? `GOLD RINGER! +${gained}` : `RINGER! +${gained}`, gold ? 4 : 3);
+  }
+
+  /** wedged between four shoulders — the honest everyday result */
+  #onLeaner(at, vr, vc) {
+    if (this.state !== 'running') return;
+    const b = this.bottles;
+    const i0 = vr * COLS + vc, i1 = i0 + COLS;
+    const gold = b[i0].gold || b[i0 + 1].gold || b[i1].gold || b[i1 + 1].gold;
+    _v1.copy(at);
+    _v1.y += 0.03;
+    this.addScore(gold ? GOLD_LEANER_POINTS : LEANER_POINTS, _v1, { combo: false });
+    _v1.y += 0.13;
+    this.deps.fx?.popup(_v1, gold ? 'GOLD LEANER' : 'LEANER', {
+      color: gold ? 0xffd23f : 0xa8e8cc, size: 0.72, life: 1.0, rise: 0.28,
+    });
+  }
+
+  /** flat across the crowns: rare, pretty, and worth a little */
+  #onBridge(ring) {
+    if (this.state !== 'running') return;
+    this.booth.group.localToWorld(_v1.copy(ring.p));
+    _v1.y += 0.03;
+    this.addScore(BRIDGE_POINTS, _v1, { combo: false });
+    _v1.y += 0.1;
+    this.deps.fx?.popup(_v1, 'BRIDGE!', { color: 0x8fd8ff, size: 1.05, life: 1.4, rise: 0.36 });
+    this.dressing.cheer('near');
+    this.#flash(`BRIDGE! +${BRIDGE_POINTS}`, 2.2);
+  }
+
+  /** it came to rest off the glass: say whether it ever touched a bottle */
+  #onMiss(ring) {
+    if (this.state !== 'running') return;
+    const fx = this.deps.fx;
+    if (!fx) return;
+    if (ring.touchedGlass) {
+      this.booth.group.localToWorld(_v1.copy(ring.lastGlass));
+      _v1.y += 0.08;
+      fx.popup(_v1, 'BOUNCED OUT', { color: 0xc6cce0, size: 0.75, life: 1.1, rise: 0.25 });
+    } else {
+      // lift floor landings up where the player is looking
+      _v1.copy(ring.p);
+      _v1.y = Math.max(_v1.y + 0.08, TABLE_Y + 0.25);
+      this.booth.group.localToWorld(_v1);
+      fx.popup(_v1, 'MISS', { color: 0x9a9cb4, size: 0.7, life: 0.9, rise: 0.2 });
+    }
+  }
+
+  /**
+   * The first drop through the crowns that wasn't a ringer: if it was
+   * close, say how close — in millimetres, because that's the honest
+   * measure of this game — or that it was centred but not flat.
+   */
+  #judgeNearMiss(bottle, d, flat) {
+    if (this.state !== 'running') return;
+    const fx = this.deps.fx;
+    // high over the crown: the ring's own outcome popup lands below it
+    this.booth.group.localToWorld(_v1.set(bottle.x, NECK_TOP + 0.24, bottle.z));
+    if (d < RINGER_TOL) {
+      fx?.popup(_v1, 'TOO TILTED!', { color: 0xffa040, size: 0.85, life: 1.2, rise: 0.3 });
+      this.dressing.cheer('near');
+    } else if (d < RINGER_TOL + NEAR_MISS && flat > 0.5) {
+      const mm = Math.max(1, Math.round((d - RINGER_TOL) * 1000));
+      fx?.popup(_v1, 'SO CLOSE!', {
+        color: bottle.gold ? 0xffd23f : 0xffa040, size: 0.9, life: 1.3, rise: 0.3,
+        suffix: ` ${mm}MM`, suffixColor: 0x6ff6ff,
+      });
+      if (bottle.gold) {
+        fx?.sparks(_v1, { count: 10, color: 0xffd23f, speed: 0.7 });
+        this.#flash('SO CLOSE TO GOLD!', 2);
+      }
+      this.dressing.cheer('near');
+    }
+  }
+
+  /** hold a payout message on the scoreboard's status line for a beat */
+  #flash(msg, seconds) {
+    this.booth.scoreboard.setStatus(msg);
+    this._flashUntil = this._now + seconds;
+  }
+
+  #setRingStatus(usable) {
+    if (this._now < this._flashUntil) return;
+    if (this._flashUntil) { this._flashUntil = 0; this._statusKey = ''; } // repaint after a flash
+    const key = usable * 1000 + this._ringers;
+    if (key === this._statusKey) return;
+    this._statusKey = key;
+    const r = this._ringers;
+    this.booth.scoreboard.setStatus(r > 0
+      ? `${usable} RINGS  ·  ${r} RINGER${r > 1 ? 'S' : ''}`
+      : `${usable} RINGS LEFT`);
+  }
+
   /* --------------------------------------------------- flight physics ---- */
 
   #inField(x, z) {
@@ -450,8 +648,15 @@ export class RingTossGame extends MiniGame {
   }
 
   #updateFlying(ring, dt) {
-    // substep so fast rings can't tunnel through a 12mm crown lip
-    const steps = Math.min(8, Math.max(1, Math.ceil(ring.v.length() * dt / 0.02)));
+    // substep so fast rings can't tunnel through a 12mm crown lip. At
+    // headset frame rates (dt <= 1/60) this is exactly the tuned stepping;
+    // a long frame — a hitch, or a slow desktop GPU, where World clamps dt
+    // at 0.1 s — is cut finer, or a slow ring falls 10 cm per substep and
+    // drops clean through the crowns without ever touching glass
+    const speedSteps = Math.ceil(ring.v.length() * dt / 0.02);
+    const steps = dt <= 1 / 60
+      ? Math.min(8, Math.max(1, speedSteps))
+      : Math.min(48, Math.max(Math.ceil(dt * 120), speedSteps));
     const h = dt / steps;
     for (let i = 0; i < steps; i++) {
       if (this.#stepRing(ring, h)) return; // left flight (rest/wedge/ringer)
@@ -585,16 +790,23 @@ export class RingTossGame extends MiniGame {
       const flat = Math.abs(_v1.y);
 
       // crossing the lip plane downward — the moment of truth
-      if (prevY > NECK_TOP && p.y <= NECK_TOP && v.y < 0 && flat > FLAT_MIN) {
+      if (prevY > NECK_TOP && p.y <= NECK_TOP && v.y < 0) {
         const s = (prevY - NECK_TOP) / (prevY - p.y);
         const cx = prevX + (p.x - prevX) * s;
         const cz = prevZ + (p.z - prevZ) * s;
         const bottle = this.#nearestBottle(cx, cz);
         if (bottle) {
           const dx = cx - bottle.x, dz = cz - bottle.z;
-          if (dx * dx + dz * dz < RINGER_TOL * RINGER_TOL) {
+          const d2 = dx * dx + dz * dz;
+          if (flat > FLAT_MIN && d2 < RINGER_TOL * RINGER_TOL) {
             this.#startRinger(ring, bottle, cx, cz);
             return true;
+          }
+          // not a ringer — but the first drop through the crowns is the
+          // throw the player was aiming, so tell them how close it came
+          if (!ring.crossed) {
+            ring.crossed = true;
+            this.#judgeNearMiss(bottle, Math.sqrt(d2), flat);
           }
         }
       }
@@ -630,6 +842,8 @@ export class RingTossGame extends MiniGame {
             const impact = this.#impulse(ring, _v2, _v3, ZONES.lip.e, ZONES.lip.mu);
             if (impact > 0) {
               ring.contacts++;
+              ring.touchedGlass = true;
+              ring.lastGlass.copy(_v1);
               if (_v3.y > 0.55) ring.lipSup++;
               // crimped-cap knurling: crown hits skid off a little sideways
               const c = 0.2 * Math.min(impact, 2);
@@ -651,6 +865,8 @@ export class RingTossGame extends MiniGame {
             const impact = this.#impulse(ring, _v2, _v3, Z.e, Z.mu);
             if (impact > 0) {
               ring.contacts++;
+              ring.touchedGlass = true;
+              ring.lastGlass.copy(_v1);
               if (bottle.ringsOn > 0 && hy < 0.16 && this.#sndOk(ring)) {
                 // clipped a ring already sitting on this bottle: plastic
                 this.booth.group.localToWorld(_sndV.set(_v1.x, _v1.y, _v1.z));
@@ -870,7 +1086,7 @@ export class RingTossGame extends MiniGame {
       if (!a.scored) {
         a.scored = true; // the chink of plastic meeting the shoulder
         this.booth.group.localToWorld(_sndV.set(a.x, a.restY, a.z));
-        this.addScore(a.bottle.points, _sndV);
+        this.#onRinger(a.bottle, _sndV);
       }
       const kb = Math.min(1, (t - a.t0 - a.rattle) / a.wobble);
       a.phase += Math.PI * 2 * (8 + 18 * kb * kb) * dt; // coin ring-down
@@ -951,6 +1167,8 @@ export class RingTossGame extends MiniGame {
     // on the floor out in the walkway
     ring.playerSide = a.reachable && (onCounter || ring.p.z > this.booth.depth / 2 + 0.05);
     ring.grab.enabled = a.reachable;
+    if (a.mat === 'glass') this.#onBridge(ring);
+    else this.#onMiss(ring);
   }
 
   /** wedge tilted into the gap between four bottle shoulders */
@@ -988,6 +1206,7 @@ export class RingTossGame extends MiniGame {
         this.booth.group.localToWorld(_sndV.copy(toPos));
         if (stack > 0) this.sfx.plasticClack(_sndV, speed);
         this.sfx.wedgeClink(_sndV, idxA, idxB, speed);
+        this.#onLeaner(_sndV, vr, vc);
       },
     });
   }
@@ -1041,6 +1260,7 @@ export class RingTossGame extends MiniGame {
 
   onUpdate(dt, t) {
     this._now = t;
+    this.dressing.update(dt, t);
     for (const ring of this.rings) {
       if (ring.state === 'held') this.#trackHeldSpin(ring, t);
       else if (ring.state === 'flying') this.#updateFlying(ring, dt);
@@ -1057,7 +1277,11 @@ export class RingTossGame extends MiniGame {
         if (r.state === 'flying' || r.state === 'ringing' ||
             r.state === 'settling' || r.state === 'returning') active++;
       }
-      this.booth.scoreboard.setStatus(`${usable} RINGS LEFT`);
+      this.#setRingStatus(usable);
+      // a ringer's 'win' chase hands the marquee back to 'idle' when it
+      // ends — in the last seconds the urgency blink should resume
+      if (this.urgentSeconds > 0 && this.timeLeft <= this.urgentSeconds &&
+          this.booth.marqueeMode === 'idle') this.booth.setMarqueeMode('urgent');
       if (usable === 0 && active === 0) this.endRound('rings');
     }
 

@@ -3,8 +3,10 @@ import { MiniGame } from './registry.js';
 import { BoothBase } from '../components/BoothBase.js';
 import { noseOutHoldQuat } from '../core/Grabbables.js';
 import { shiny, glowTexture } from '../core/environment.js';
-import { stripesTexture, woodTexture, barberPoleTexture, CARNIVAL_PALETTE } from '../core/textures.js';
-import { buildRevolver } from './revolverMesh.js';
+import {
+  stripesTexture, woodTexture, barberPoleTexture, sparkleTexture, CARNIVAL_PALETTE,
+} from '../core/textures.js';
+import { buildRevolver, GUN_MUZZLE, SIGHT_PLANE_Y } from './revolverMesh.js';
 import { ShootingGalleryAudio } from './ShootingGalleryAudio.js';
 import {
   galleryBackdropTexture, waveRailTexture, targetTexture, targetAlphaMask,
@@ -66,7 +68,7 @@ const ROWS = [
 ];
 const SPINNER_POINTS = 50;
 const GOLD_MULT = 3;
-const CLAP_THRESHOLDS = [100, 250, 450, 700];
+const CLAP_THRESHOLDS = [400, 1200, 2500, 4000];
 
 // the WILD CLOWN: a rare specialty plate that replaces a wrapping animal
 // every SPECIAL_EVERY-ish conveyor passes, worth a show-stopping payout
@@ -86,6 +88,20 @@ const SUN_BONUS = 100;
 const WHEEL_WEDGES = [20, 50, 20, 75, 20, 100, 20, 50, 20, 75, 20, 200];
 // the painted sun in the mural (booth-local; from galleryBackdropTexture)
 const SUN_AT = { x: -1.153, y: 2.329, r: 0.14 };
+
+// sideshow re-pay cooldowns: long enough that camping one target with
+// endless ammo stops paying — you move on to the next shot instead
+const SPINNER_COOLDOWN = 2.0;
+const PIP_COOLDOWN = 3.0;
+const LOLLIPOP_COOLDOWN = 2.0;
+const BELL_COOLDOWN = 3.5;          // about as long as it takes to swing quiet
+
+// shooter-side feedback
+const TRACER_SPEED = 38;            // m/s: a cork streak the eye can follow
+const TRACER_LEN = 0.34;
+const FLASH_LIFE = 0.07;
+// the closing rush: in the last seconds the operator cranks the conveyors
+const RUSH_SPEED = 1.45;
 
 const RETURN_TIME = 0.55;         // tether reeling a dropped gun home
 const FLIP_TIME = 0.22, RISE_TIME = 0.3;
@@ -126,9 +142,22 @@ export class ShootingGalleryGame extends MiniGame {
     // fast tempo: hits land several a second, so streaks need a tight
     // window and four hits per step; medals sit above the monkey's claps
     this.gameId = 'gallery';
-    this.medals = [150, 450, 900];
-    this.comboWindow = 1;
+    this.medals = [600, 2000, 5000];
+    // MARKSMAN STREAK: consecutive scoring hits build the multiplier — x2
+    // after 4 clean hits, x3 after 8 — and a MISS breaks it (see #onMiss).
+    // Endless ammo stays: a child blasting away still scores every hit at
+    // x1, they just never build a streak. The window is the longest pause
+    // between hits a careful shooter takes picking the next target.
+    this.comboWindow = 2.2;
     this.comboStep = 4;
+    this.comboMax = 3;
+    this._shotOnTarget = false;  // set by hit handlers during one hitscan
+    this._shotHand = null;       // whose controller gets the hit-confirm buzz
+    this._hapticAt = 0;
+    this._hapticAmp = 0;
+    this._shotEnd = new THREE.Vector3();
+    this._rush = 1;              // conveyor speed factor (closing rush)
+    this._rushOn = false;
     const { world, audio } = deps;
     this.sfx = new ShootingGalleryAudio(audio, world.scene);
 
@@ -677,6 +706,12 @@ export class ShootingGalleryGame extends MiniGame {
   #buildGuns() {
     const g = this.booth.group;
     const h = this.booth.counterHeight;
+    const sparkleTex = sparkleTexture();
+    // spindle along +Z, unit length, fat bright head at z=1
+    const tracerGeo = new THREE.CylinderGeometry(0.0055, 0.0008, 1, 6, 1, true)
+      .translate(0, 0.5, 0).rotateX(Math.PI / 2);
+    // band sits round the barrel (r 0.0095), its top below SIGHT_PLANE_Y
+    const bandGeo = new THREE.TorusGeometry(0.0112, 0.0024, 6, 14);
     const cradleMat = new THREE.MeshLambertMaterial({ map: woodTexture('#54371f') });
     const accents = [0x2f6fff, 0xe02249]; // left blue, right red — like the cuffs
     for (let i = 0; i < 2; i++) {
@@ -722,6 +757,41 @@ export class ShootingGalleryGame extends MiniGame {
       this.deps.world.scene.add(flash);
       gun.flash = flash;
       gun.flashLife = 0;
+      // ...and a four-ray star over it, re-rolled every shot, so the
+      // flash reads as a crack of light rather than a soft blob
+      const star = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: sparkleTex, color: 0xfff1c0, transparent: true, opacity: 1,
+        blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+      }));
+      star.visible = false;
+      this.deps.world.scene.add(star);
+      gun.star = star;
+
+      // the shot's streak: a tapered additive spindle that flies from the
+      // muzzle to wherever the shot landed, so you SEE where it went
+      const tracer = new THREE.Mesh(tracerGeo, new THREE.MeshBasicMaterial({
+        color: 0xffe2a0, transparent: true, opacity: 0.9,
+        blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+      }));
+      tracer.visible = false;
+      tracer.frustumCulled = false;
+      this.deps.world.scene.add(tracer);
+      gun.tracer = tracer;
+      gun.tracerT = -1;
+      gun.tracerDur = 0;
+      gun.tracerFrom = new THREE.Vector3();
+      gun.tracerTo = new THREE.Vector3();
+
+      // STREAK BAND: a brass ring round the barrel, just under the sight
+      // line, that heats up with the marksman multiplier — it sits in view
+      // while you aim, so the streak is felt at the gun, not read overhead
+      const band = new THREE.Mesh(bandGeo, new THREE.MeshStandardMaterial({
+        color: 0x8a6a1a, metalness: 0.6, roughness: 0.4,
+        emissive: 0xffa020, emissiveIntensity: 0,
+      }));
+      band.position.set(0, GUN_MUZZLE.y, GUN_MUZZLE.z + 0.035);
+      parts.group.add(band);
+      gun.band = band;
 
       // tether cord from the counter to the lanyard ring
       const tetherGeo = new THREE.BufferGeometry();
@@ -823,18 +893,27 @@ export class ShootingGalleryGame extends MiniGame {
     gun.recoil = 1;
     gun.drumTurn += Math.PI / 3; // the next chamber clicks round — never dry
     this.sfx.gunshot(muzzleWorld);
-    hand?.pulse(0.9, 45);
+    // a sharp kick first, then a short low rumble as the spring settles
+    hand?.pulse(1.0, 38);
     this.tryStart(); // the first live shot starts the round
 
-    // muzzle flash + a wisp of smoke
+    // muzzle flash: soft core + a star re-rolled each shot, wisp of smoke
     gun.flash.visible = true;
     gun.flash.position.copy(muzzleWorld);
-    gun.flashLife = 0.055;
+    gun.flash.scale.setScalar(0.11 + Math.random() * 0.04);
+    gun.star.visible = true;
+    gun.star.position.copy(muzzleWorld);
+    gun.star.material.rotation = Math.random() * Math.PI;
+    gun.star.scale.setScalar(0.15 + Math.random() * 0.05);
+    gun.flashLife = FLASH_LIFE;
+    gun.tracerFrom.copy(muzzleWorld);
     this.#puff(muzzleWorld, 0xcfc8bd, 0.06, 0.3);
 
     // the shot ray: in XR it leaves from the SIGHT LINE (the aim anchor on
     // the notch/blade plane, see revolverMesh) so a carefully sighted shot
     // lands exactly on the point of aim; on desktop it's the view ray
+    this._shotOnTarget = false;
+    this._shotHand = hand;
     if (this.deps.input.isXR && hand) {
       _v2.set(0, 0, -1).applyQuaternion(gun.mesh.getWorldQuaternion(_q1));
       this.#hitscan(gun.parts.aim.getWorldPosition(_v1), _v2.normalize());
@@ -844,6 +923,32 @@ export class ShootingGalleryGame extends MiniGame {
       cam.getWorldDirection(_v2);
       this.#hitscan(_v1, _v2);
     }
+    if (!this._shotOnTarget) this.#onMiss(this._shotEnd);
+
+    // launch the streak from the muzzle to where the shot actually went
+    gun.tracerTo.copy(this._shotEnd);
+    gun.tracerT = 0;
+    gun.tracerDur = Math.max(0.035, gun.tracerFrom.distanceTo(gun.tracerTo) / TRACER_SPEED);
+  }
+
+  /**
+   * A shot that hit nothing worth points. It costs nothing — endless ammo
+   * stays endless — but it ends the marksman streak, and if a multiplier
+   * was riding on it the player is told why it vanished.
+   */
+  #onMiss(at) {
+    if (this.state !== 'running') return;
+    if (this.multiplier > 1) {
+      this.deps.fx?.popup(at, 'STREAK LOST', { color: 0xb8bccc, size: 0.75, life: 0.9, rise: 0.2 });
+    }
+    this.breakCombo();
+  }
+
+  /** a light, slightly delayed double-tap in the shooting hand: the tin
+   *  answered. Scheduled so it doesn't stomp on the recoil kick. */
+  #hitConfirm(amp) {
+    this._hapticAt = this._now + 0.06;
+    this._hapticAmp = Math.max(this._hapticAmp, amp);
   }
 
   /* --------------------------------------------------------- hitscan ---- */
@@ -851,6 +956,9 @@ export class ShootingGalleryGame extends MiniGame {
   /** trace one shot (world-space origin/dir) through the gallery */
   #hitscan(originW, dirW) {
     // into booth-local space (rotation only, so the quaternion handles dir)
+    // where the shot ends up (for the tracer): far down range unless
+    // something below stops it first
+    this._shotEnd.copy(dirW).multiplyScalar(8).add(originW);
     const o = _v3.copy(originW).applyMatrix4(this._boothInv);
     const d = _v4.copy(dirW).applyQuaternion(this._boothQuatInv).normalize();
     const assist = this.deps.input.isXR ? 0.06 : 0.03; // forgiving toy sights
@@ -945,6 +1053,7 @@ export class ShootingGalleryGame extends MiniGame {
     if (bestHit) {
       _v1.copy(o).addScaledVector(d, bestT);
       const at = this.booth.group.localToWorld(_v1.clone());
+      this._shotEnd.copy(at);
       if (bestHit.kind === 'target') this.#hitTarget(bestHit.tg, at);
       else if (bestHit.kind === 'clownBody') this.#grazeClown(bestHit.tg, at);
       else if (bestHit.kind === 'spinner') this.#hitSpinner(bestHit.sp, at);
@@ -962,6 +1071,7 @@ export class ShootingGalleryGame extends MiniGame {
       if (t > 0 && t < 12) {
         const hx = o.x + d.x * t, hy = o.y + d.y * t;
         const at = this.booth.group.localToWorld(_v1.set(hx, hy, BACK_Z + 0.02));
+        this._shotEnd.copy(at);
         // easter egg: plugging the painted sun pays a once-a-round bonus
         if (Math.hypot(hx - SUN_AT.x, hy - SUN_AT.y) < SUN_AT.r) {
           this.#hitSun(at);
@@ -983,7 +1093,9 @@ export class ShootingGalleryGame extends MiniGame {
   }
 
   #hitTarget(tg, at) {
+    this._shotOnTarget = true;
     if (tg.special) return this.#hitSpecial(tg, at);
+    this.#hitConfirm(tg.gold ? 0.7 : 0.45);
     tg.up = false;
     tg.flipK = 0;
     this.sfx.targetTing(at, tg.seed, 1);
@@ -1007,6 +1119,7 @@ export class ShootingGalleryGame extends MiniGame {
     tg.celebrate = 1;
     tg.wobble = 0;
     tg.plate.rotation.y = 0;
+    this.#hitConfirm(1);
     this.sfx.targetTing(at, tg.seed, 0.8);
     this.sfx.clownWhoop(at);
     const confetti = [0xff5d73, 0xffd23f, 0x3aa0ff, 0x8bc34a];
@@ -1025,11 +1138,13 @@ export class ShootingGalleryGame extends MiniGame {
   }
 
   #hitSpinner(sp, at) {
+    this._shotOnTarget = true;
     sp.vel += 15 + Math.random() * 5;
     this.sfx.targetTing(at, sp.seed, 0.9);
     this.#puff(at, 0xffe9a0, 0.05, 0.18);
     if (this._now >= sp.cooldownUntil) {
-      sp.cooldownUntil = this._now + 0.9;
+      sp.cooldownUntil = this._now + SPINNER_COOLDOWN;
+      this.#hitConfirm(0.55);
       const prev = this.score;
       if (this.addScore(SPINNER_POINTS, at)) this.#checkThresholds(prev);
     }
@@ -1045,12 +1160,14 @@ export class ShootingGalleryGame extends MiniGame {
 
   /** a precision pip: small target, fat payout, a proud little light-up */
   #hitPip(pip, at) {
+    this._shotOnTarget = true;
     pip.spin = 14;
     pip.glow = 1;
     this.sfx.targetTing(at, pip.seed, 1);
     this.#puff(at, 0xffe9a0, 0.05, 0.2);
     if (this._now >= pip.cooldownUntil) {
-      pip.cooldownUntil = this._now + 1.0;
+      pip.cooldownUntil = this._now + PIP_COOLDOWN;
+      this.#hitConfirm(0.65);
       const prev = this.score;
       if (this.addScore(PIP_POINTS, at)) this.#checkThresholds(prev);
     }
@@ -1058,11 +1175,13 @@ export class ShootingGalleryGame extends MiniGame {
 
   /** clip a lollipop and the swirl whirls like a pinwheel */
   #hitLollipop(lp, at) {
+    this._shotOnTarget = true;
     lp.vel += 11 + Math.random() * 4;
     this.sfx.targetTing(at, lp.seed, 0.7);
     this.#puff(at, 0xffd7e2, 0.05, 0.18);
     if (this._now >= lp.cooldownUntil) {
-      lp.cooldownUntil = this._now + 0.9;
+      lp.cooldownUntil = this._now + LOLLIPOP_COOLDOWN;
+      this.#hitConfirm(0.4);
       const prev = this.score;
       if (this.addScore(LOLLIPOP_POINTS, at)) this.#checkThresholds(prev);
     }
@@ -1070,12 +1189,14 @@ export class ShootingGalleryGame extends MiniGame {
 
   /** ring the brass bell over the big top */
   #hitBell(at) {
+    this._shotOnTarget = true;
     const bl = this.bell;
     bl.rotV = THREE.MathUtils.clamp(bl.rotV + 5, -8, 8);
     this.sfx.bellDing(at);
     this.#puff(at, 0xffe9a0, 0.06, 0.22);
     if (this._now >= bl.cooldownUntil) {
-      bl.cooldownUntil = this._now + 0.8;
+      bl.cooldownUntil = this._now + BELL_COOLDOWN;
+      this.#hitConfirm(0.7);
       const prev = this.score;
       if (this.addScore(BELL_POINTS, at)) {
         this.#statusFlash('DING! +' + BELL_POINTS);
@@ -1086,6 +1207,8 @@ export class ShootingGalleryGame extends MiniGame {
 
   /** send the prize wheel spinning — it pays whatever it lands on */
   #hitWheel(at) {
+    this._shotOnTarget = true;   // it pays when it stops — a fair shot
+    this.#hitConfirm(0.4);
     const wh = this.wheel;
     wh.vel = Math.min(16, wh.vel + 8 + Math.random() * 4);
     wh.spinning = true;
@@ -1104,6 +1227,8 @@ export class ShootingGalleryGame extends MiniGame {
       this.#puff(_v2, 0xffd23f, 0.07, 0.3);
     }
     if (!this._sunBonusGiven && this.addScore(SUN_BONUS, at)) {
+      this._shotOnTarget = true;
+      this.#hitConfirm(1);
       this._sunBonusGiven = true;
       this.#statusFlash('SUNSHINE BONUS +' + SUN_BONUS + '!');
       this.#celebrate(3, false);
@@ -1149,6 +1274,7 @@ export class ShootingGalleryGame extends MiniGame {
   /* -------------------------------------------------------- game flow ---- */
 
   onRoundStart() {
+    this._rushOn = false;
     this._sunBonusGiven = false;
     this._statusFlashUntil = 0;
     this.booth.scoreboard.setStatus('KNOCK  EM  DOWN!');
@@ -1164,6 +1290,14 @@ export class ShootingGalleryGame extends MiniGame {
   onResetRound() {
     this.booth.scoreboard.setStatus('RESETTING…');
     this._statusFlashUntil = 0;
+    this._rushOn = false;
+    this._rush = 1;
+    this._hapticAt = 0;
+    for (const gun of this.guns) {
+      gun.tracerT = -1;
+      gun.tracer.visible = false;
+      gun.band.material.emissiveIntensity = 0;
+    }
     for (const gun of this.guns) {
       if (gun.state === 'rest') this.#rackGun(gun);   // square up cradled guns
     }
@@ -1192,6 +1326,13 @@ export class ShootingGalleryGame extends MiniGame {
 
   onUpdate(dt, t) {
     this._now = t;
+    this.#updateRush(dt);
+    // the hit-confirm tap, a beat after the recoil kick
+    if (this._hapticAt && t >= this._hapticAt) {
+      this._shotHand?.pulse(this._hapticAmp, 22);
+      this._hapticAt = 0;
+      this._hapticAmp = 0;
+    }
     this.#updateTargets(dt);
     this.#updateSpinners(dt);
     this.#updateWheel(dt);
@@ -1212,6 +1353,27 @@ export class ShootingGalleryGame extends MiniGame {
       this._attractAt = t + 22 + Math.random() * 10;
       this.#celebrate(2, false);
     }
+  }
+
+  /**
+   * THE CLOSING RUSH: when the base class's last-seconds urgency starts,
+   * the operator cranks the conveyor handle — the rows speed up, a
+   * ratchet clatters behind the cabinet and the WILD CLOWN is sent out at
+   * the very next turnaround. Eases back to normal when the round ends.
+   */
+  #updateRush(dt) {
+    const want = this.state === 'running' && this.urgentSeconds > 0 &&
+      this.timeLeft <= this.urgentSeconds;
+    if (want && !this._rushOn) {
+      this._rushOn = true;
+      this.sfx.crankRatchet(this.booth.group.localToWorld(_v2.set(TRACK_HALF, 1.25, -0.8)));
+      this.#statusFlash('FINAL RUSH!');
+      if (!this._specialActive) this._nextSpecialAt = this._wrapCount + 1;
+    } else if (!want && this._rushOn) {
+      this._rushOn = false;
+    }
+    const goal = this._rushOn ? RUSH_SPEED : 1;
+    this._rush += (goal - this._rush) * Math.min(1, dt * 1.5);
   }
 
   /** wheel physics: spin, clack past the flapper, settle, PAY OUT */
@@ -1302,7 +1464,7 @@ export class ShootingGalleryGame extends MiniGame {
     for (const tg of this.targets) {
       const { row } = tg;
       // ride the conveyor; turn around out of sight behind the cabinets
-      let x = tg.carrier.position.x + row.dir * row.speed * dt;
+      let x = tg.carrier.position.x + row.dir * row.speed * this._rush * dt;
       if (row.dir > 0 && x > TRACK_HALF) {
         x -= TRACK_HALF * 2;
         this.#onTargetWrapped(tg);
@@ -1493,11 +1655,26 @@ export class ShootingGalleryGame extends MiniGame {
         }
       }
 
-      // muzzle flash decay
+      // muzzle flash: the star snaps out first, the core glow lingers
+      // (one frame may eat at most half of it: a hitching frame still shows
+      // the flash rather than spending it all before it is ever drawn)
       if (gun.flashLife > 0) {
-        gun.flashLife -= dt;
-        if (gun.flashLife <= 0) gun.flash.visible = false;
+        gun.flashLife -= Math.min(dt, FLASH_LIFE * 0.5);
+        const k = Math.max(0, gun.flashLife / FLASH_LIFE);
+        gun.star.material.opacity = k * k;
+        gun.flash.material.opacity = 0.95 * k;
+        if (gun.flashLife <= 0) { gun.flash.visible = false; gun.star.visible = false; }
       }
+
+      // the shot's streak flying down range
+      if (gun.tracerT >= 0) this.#updateTracer(gun, dt);
+
+      // streak band: cold brass at x1, amber-orange at x2, white-hot at x3
+      const heat = this.state === 'running' ? (this.multiplier - 1) / 2 : 0;
+      const target = heat > 0 ? 0.6 + 2.2 * heat + 0.35 * heat * Math.sin(this._now * 9) : 0;
+      const em = gun.band.material;
+      em.emissiveIntensity += (target - em.emissiveIntensity) * Math.min(1, dt * 10);
+      if (heat > 0) em.emissive.setRGB(1, 0.45 + 0.4 * heat, 0.1 + 0.5 * heat * heat);
 
       // tether cord: sag from the counter anchor to the lanyard ring
       const pos = gun.tether.geometry.getAttribute('position');
@@ -1514,6 +1691,28 @@ export class ShootingGalleryGame extends MiniGame {
       }
       pos.needsUpdate = true;
     }
+  }
+
+  /** fly the tapered streak from muzzle to impact, tail trailing */
+  #updateTracer(gun, dt) {
+    // at least ~3 drawn frames of flight, however long a frame is; at
+    // headset rates this never binds (dt is well under 40% of the flight)
+    gun.tracerT += Math.min(dt, gun.tracerDur * 0.4);
+    const k = gun.tracerT / gun.tracerDur;
+    const tr = gun.tracer;
+    if (k >= 1.25) { gun.tracerT = -1; tr.visible = false; return; }
+    const total = gun.tracerFrom.distanceTo(gun.tracerTo);
+    const headD = Math.min(1, k) * total;
+    const tailD = Math.max(0, headD - TRACER_LEN * (k > 1 ? 1 - (k - 1) * 4 : 1));
+    const len = headD - tailD;
+    if (len < 0.01) { tr.visible = false; return; }
+    _v1.subVectors(gun.tracerTo, gun.tracerFrom).divideScalar(total || 1);
+    tr.position.copy(gun.tracerFrom).addScaledVector(_v1, tailD);
+    _v2.copy(tr.position).add(_v1);
+    tr.lookAt(_v2);               // +Z (the bright head) down range
+    tr.scale.set(1, 1, len);
+    tr.material.opacity = k > 1 ? 0.9 * (1 - (k - 1) * 4) : 0.9;
+    tr.visible = true;
   }
 
   #updateFx(dt) {

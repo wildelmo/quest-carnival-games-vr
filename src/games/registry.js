@@ -424,6 +424,10 @@ export class MiniGame {
 
   /* ------------------------------------------------------ helpers ---- */
 
+  /** end the current streak now — for booths where a miss should cost the
+   *  multiplier (the shooting gallery's marksman streak) */
+  breakCombo() { this.#breakCombo(); }
+
   #breakCombo() {
     this.combo = 0;
     this.multiplier = 1;
