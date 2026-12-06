@@ -435,6 +435,17 @@ export class MiniGame {
     if (this.booth) this.booth.scoreboard.setCombo(0);
   }
 
+  /**
+   * Bonus seconds on the clock mid-round. If that lifts the clock back out
+   * of the last-seconds window the urgency stands down, and is raised
+   * again when the clock gets there a second time.
+   */
+  addTime(seconds) {
+    if (this.state !== 'running') return;
+    this.timeLeft += seconds;
+    if (this.timeLeft > this.urgentSeconds) this.#setUrgent(false);
+  }
+
   #setUrgent(on) {
     if (on === this._urgent) return;
     this._urgent = on;

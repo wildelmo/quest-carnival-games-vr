@@ -43,9 +43,9 @@ export const HOW_TO_PLAY = {
     steps: [
       { icon: 'grab', title: 'GRAB A BALL', sub: { xr: 'squeeze grip at the tray', desktop: 'click a ball in the tray' } },
       { icon: 'throw', title: 'THROW IT HARD', sub: { xr: 'swing your arm, let go', desktop: 'click again to throw' } },
-      { icon: 'clowns', title: 'KNOCK CLOWNS FLAT', sub: 'higher shelf = more points' },
+      { icon: 'clowns', title: 'SWEEP A WHOLE SHELF', sub: 'pays triple, adds time, raises its price' },
     ],
-    footer: 'Top shelf 40 · clear the wall +150',
+    footer: 'Golden clown +100 · he ducks and hops, be quick',
   },
   // narrower counter: the ticket machine and dart tray fill the left end,
   // so the card stands at the right end, beyond RESET
@@ -54,9 +54,9 @@ export const HOW_TO_PLAY = {
     steps: [
       { icon: 'grab', title: 'GRAB A DART', sub: { xr: 'squeeze grip at the tray', desktop: 'click a dart in the tray' } },
       { icon: 'dart', title: 'THROW AT BALLOONS', sub: { xr: 'a firm flick, let go', desktop: 'click again to throw' } },
-      { icon: 'balloons', title: 'POP = 10 POINTS', sub: 'gold 25 · pop them all +200' },
+      { icon: 'balloons', title: 'POP = 10 POINTS', sub: 'striped pops its neighbours · gold 25' },
     ],
-    footer: 'First dart starts the clock · RESET = new round',
+    footer: 'Gold drops a star: hit it for +100 · clear the board for a new wave',
   },
   'RING TOSS': {
     x: -1.15,

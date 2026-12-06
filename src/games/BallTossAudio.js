@@ -182,6 +182,73 @@ export class BallTossAudio {
     }
   }
 
+  /* ------------------------------------------------ booth machinery ---- */
+
+  /**
+   * Trapdoor spring: the golden clown snapping up out of (or down into)
+   * its shelf. A coiled steel spring's "boing" — a sine whose pitch wobbles
+   * as it rings down — over a small wooden clack of the trap flap.
+   * @param {THREE.Vector3} at world position
+   * @param {boolean} up true = popping up (brighter), false = ducking
+   */
+  springPop(at, up = true) {
+    if (this.ctx.state !== 'running') return;
+    const input = this.#slot(at, 0.4);
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime + 0.002;
+    const f = up ? 300 : 210;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(f * 0.7, t0);
+    osc.frequency.exponentialRampToValueAtTime(f, t0 + 0.04);
+    osc.frequency.exponentialRampToValueAtTime(f * 0.82, t0 + 0.3);
+    // the wobble: a fast vibrato that dies with the ring
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 23;
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.setValueAtTime(f * 0.09, t0);
+    lfoGain.gain.exponentialRampToValueAtTime(1, t0 + 0.28);
+    lfo.connect(lfoGain).connect(osc.frequency);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(up ? 0.16 : 0.1, t0 + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.3);
+    osc.connect(g).connect(input);
+    osc.start(t0); lfo.start(t0);
+    osc.stop(t0 + 0.34); lfo.stop(t0 + 0.34);
+    this.audio.play('tick', { at, volume: up ? 0.35 : 0.25, rate: 0.75, jitter: 0.1, refDistance: 2.4 });
+  }
+
+  /**
+   * The shelf winch: a pawl clacking over a ratchet wheel while a swept
+   * shelf is cranked back upright. Each click is a tiny bright noise tap
+   * with a low wooden body under it; `clicks` of them `interval` apart.
+   */
+  ratchet(at, clicks = 8, interval = 0.07) {
+    if (this.ctx.state !== 'running') return;
+    const input = this.#slot(at, clicks * interval + 0.2);
+    const t0 = this.ctx.currentTime + 0.01;
+    for (let i = 0; i < clicks; i++) {
+      const t = t0 + i * interval * (1 + (Math.random() - 0.5) * 0.12);
+      this.#whump(this.ctx, input, t, 2600, 0.12, 0.012);
+      this.#thump(this.ctx, input, t, 180, 0.07, 0.03);
+    }
+  }
+
+  /**
+   * The golden clown going down: it's the heavy, lead-weighted doll the
+   * attendant only sets out now and then, so the THUNK is deeper and
+   * there's a hollow wooden "tock" of its base clattering after.
+   */
+  goldThunk(at, impact) {
+    if (this.ctx.state !== 'running') return;
+    this.dollThunk(at, impact + 2);
+    const input = this.#slot(at, 0.4);
+    const t0 = this.ctx.currentTime + 0.12;
+    this.#thump(this.ctx, input, t0, 150, 0.3, 0.09);
+    this.audio.play('knock', { at, volume: 0.5, rate: 0.9, jitter: 0.08, refDistance: 3 });
+  }
+
   /* -------------------------------------------------------------- tests */
 
   /**

@@ -909,3 +909,84 @@ export function ringTossBackdropTexture(wM, hM, payouts) {
   tex.anisotropy = 8;
   return tex;
 }
+
+/**
+ * Enamel price plates for a row of targets, painted ONCE as an atlas: a
+ * 4-wide grid of cream plates with red-rimmed bold numbers. A booth swaps
+ * which plate a quad shows by rewriting that quad's UVs (a few floats,
+ * no texture re-upload) — see Down the Clown's shelf plates.
+ * Returns { texture, uv(value) → [u0, v0, u1, v1] } (unknown value → first cell).
+ */
+export function valuePlateAtlas(values) {
+  const COLS = 4, CW = 256, CH = 128;
+  const rows = Math.ceil(values.length / COLS);
+  const [c, ctx] = makeCanvas(CW * COLS, CH * rows);
+  const cells = new Map();
+  values.forEach((v, i) => {
+    const x = (i % COLS) * CW, y = Math.floor(i / COLS) * CH;
+    // lacquered plate: dark-red rim, cream face with a top sheen
+    const g = ctx.createLinearGradient(0, y, 0, y + CH);
+    g.addColorStop(0, '#fff8e6');
+    g.addColorStop(0.55, '#f2e2bd');
+    g.addColorStop(1, '#d8c294');
+    ctx.fillStyle = '#7a0f22';
+    ctx.fillRect(x + 4, y + 4, CW - 8, CH - 8);
+    ctx.fillStyle = g;
+    ctx.fillRect(x + 14, y + 14, CW - 28, CH - 28);
+    // brass rivets
+    ctx.fillStyle = '#c9a02e';
+    for (const [rx, ry] of [[24, 24], [CW - 24, 24], [24, CH - 24], [CW - 24, CH - 24]]) {
+      ctx.beginPath(); ctx.arc(x + rx, y + ry, 6, 0, Math.PI * 2); ctx.fill();
+    }
+    // the number, as big as the plate allows — it is read from the throw line
+    const text = String(v);
+    let size = 108;
+    ctx.font = `${size}px ${DISPLAY_FONT}`;
+    while (ctx.measureText(text).width > CW - 76 && size > 40) {
+      size -= 4;
+      ctx.font = `${size}px ${DISPLAY_FONT}`;
+    }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(60,10,10,0.35)';
+    ctx.fillText(text, x + CW / 2 + 3, y + CH / 2 + 9);
+    ctx.fillStyle = '#c2183c';
+    ctx.fillText(text, x + CW / 2, y + CH / 2 + 6);
+    const u0 = x / c.width, u1 = (x + CW) / c.width;
+    // canvas y runs down, UV v runs up (flipY)
+    const v1 = 1 - y / c.height, v0 = 1 - (y + CH) / c.height;
+    cells.set(v, [u0, v0, u1, v1]);
+  });
+  grain(ctx, c.width, c.height, 4);
+  const tex = toTexture(c);
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  const first = cells.get(values[0]);
+  return { texture: tex, uv: (v) => cells.get(v) ?? first };
+}
+
+/**
+ * Candy-stripe latex for the balloon darts' FIRECRACKER balloon: bold
+ * red / cream gores running pole to pole (SphereGeometry U wraps round the
+ * equator, so vertical canvas bands read as barber-pole segments). An even
+ * band count keeps the wrap seam invisible. One texture for every striped
+ * balloon.
+ */
+export function candyStripeTexture() {
+  const [c, ctx] = makeCanvas(256, 128);
+  const bands = 10;
+  for (let i = 0; i < bands; i++) {
+    ctx.fillStyle = i % 2 ? '#fff1dc' : '#e8132f';
+    ctx.fillRect((i / bands) * 256, 0, 256 / bands + 1, 128);
+  }
+  // soft equatorial highlight band so the latex reads taut, not flat
+  const g = ctx.createLinearGradient(0, 0, 0, 128);
+  g.addColorStop(0, 'rgba(0,0,0,0.18)');
+  g.addColorStop(0.45, 'rgba(255,255,255,0.10)');
+  g.addColorStop(1, 'rgba(0,0,0,0.22)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 128);
+  grain(ctx, 256, 128, 3);
+  const tex = toTexture(c);
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
