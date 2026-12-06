@@ -24,6 +24,11 @@ import { BallTossGame } from './games/BallTossGame.js';
 import { BalloonDartGame } from './games/BalloonDartGame.js';
 import { RingTossGame } from './games/RingTossGame.js';
 import { ShootingGalleryGame } from './games/ShootingGalleryGame.js';
+import { Splash } from './core/Splash.js';
+import { Session } from './core/Session.js';
+import { FirstTimeHints } from './core/FirstTimeHints.js';
+import { SettingsBoard } from './components/SettingsBoard.js';
+import { HowToPlacards } from './components/HowToPlacards.js';
 
 /**
  * Carnival Arcade VR — entry point.
@@ -39,9 +44,14 @@ import { ShootingGalleryGame } from './games/ShootingGalleryGame.js';
  * hand it a free pad below.
  */
 
+// the front gate shows real progress through every boot stage below
+const splash = new Splash();
+splash.progress(0.03, 'unrolling the canvas…');
+
 // carnival lettering for the canvas-painted signage (falls back to serif
 // offline — loadFonts resolves either way)
 await loadFonts();
+await splash.step(0.15, 'painting the signs…');
 
 const world = new World(document.getElementById('app'));
 const input = new Input(world);
@@ -67,6 +77,7 @@ initEnvironment(world.renderer);
 
 world.physics.boundsRadius = TENT_RADIUS - 0.2;
 
+await splash.step(0.25, 'raising the big top…');
 const tent = new Tent(world, locomotion);
 // the night midway outside — visible through the doorway and wall windows
 const midway = new Midway(world, audio);
@@ -100,28 +111,62 @@ const games = [
 // ---- future booths: decorated placeholders keep the tent feeling full ----
 new ComingSoonBooth(world, tent.getPad(3), 'MILK BOTTLES');
 
+await splash.step(0.55, 'tuning the calliope…');
+
 // ---- spawn: face the ball toss booth, offset so the pole isn't in view ----
 world.rig.position.set(1.1, 0, 2.4);
+
+// ---- onboarding: how-to placards, first-time hints, settings board ------
+// placards are mounted from OUTSIDE the booths, one per game that has an
+// entry in HowToPlacards' table (a new booth just adds a table entry)
+const placards = new HowToPlacards(world);
+for (const game of games) placards.mount(game);
+const hints = new FirstTimeHints(deps);
+// the settings board clamps to the centre pole, turned toward the spawn
+// and away from the exit bell (see SettingsBoard for reach/size numbers);
+// on desktop its buttons give way to E presses aimed at the bell's cord
+const settingsBoard = new SettingsBoard(deps, {
+  hints, yieldTo: () => exitBell._cordWorld,
+});
+settingsBoard.group.rotation.y = 0.9;
+world.scene.add(settingsBoard.group);
 
 // ---- overlay / session management ----------------------------------------
 const overlay = document.getElementById('overlay');
 const btnVR = document.getElementById('btn-vr');
 const btnDesktop = document.getElementById('btn-desktop');
-const loading = document.getElementById('loading');
+// fade up/down, headset-off + hidden-tab audio pause, no dt spike on return
+// (must exist before world.start() installs the animation loop)
+const session = new Session(world, audio);
+
+/** the player is in: hide the gate, start the sound, fade the world up */
+function walkIn(xrSession = null) {
+  audio.start(world.scene, tent.musicAnchor);
+  splash.hide();
+  session.enter(xrSession);
+  hints.begin();
+}
+
+/** back at the gate (bell, headset exit, or the browser ending the session) */
+function backAtGate() {
+  hints.end();
+  session.ended();
+  splash.showReturning(games.map((g) => ({ name: g.booth?.name ?? '', best: g.best })));
+}
 
 /**
- * Fully leave the experience: end the VR session (or release the desktop
- * pointer lock), bring the splash screen back, and pause all audio. The
- * enter buttons resume from here.
+ * Fully leave the experience: fade to black and silence, then end the VR
+ * session (or release the desktop pointer lock) and bring the gate back.
+ * The doors there resume from here.
  */
-function exitExperience() {
-  audio.suspend();
-  const session = world.renderer.xr.getSession();
-  if (session) {
-    session.end().catch(() => {});          // 'end' handler reveals the overlay
+async function exitExperience() {
+  await session.leave();
+  const xrSession = world.renderer.xr.getSession();
+  if (xrSession) {
+    xrSession.end().catch(() => {});        // 'end' handler shows the gate
   } else {
     if (document.pointerLockElement) document.exitPointerLock();
-    overlay.classList.remove('hidden');
+    backAtGate();
   }
 }
 
@@ -132,41 +177,32 @@ exitBell.group.rotation.y = -0.5;           // angle the sign toward the spawn
 world.scene.add(exitBell.group);
 
 async function boot() {
+  splash.trackLoads(0.6, 0.97, 'filling the prize shelves…');
   await audio.load();
-  loading.textContent = '';
-  btnDesktop.disabled = false;
 
   // WebXR support check
-  if (navigator.xr) {
-    try {
-      const ok = await navigator.xr.isSessionSupported('immersive-vr');
-      btnVR.disabled = !ok;
-      if (!ok) btnVR.textContent = 'VR NOT AVAILABLE';
-    } catch {
-      btnVR.textContent = 'VR NOT AVAILABLE';
-    }
-  } else {
-    btnVR.textContent = 'VR NOT AVAILABLE';
-  }
+  let vr = false;
+  try {
+    vr = !!navigator.xr && await navigator.xr.isSessionSupported('immersive-vr');
+  } catch { vr = false; }
+  splash.ready({ vr });
 
   btnVR.addEventListener('click', async () => {
     try {
-      const session = await navigator.xr.requestSession('immersive-vr', {
+      const xrSession = await navigator.xr.requestSession('immersive-vr', {
         optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'],
       });
-      session.addEventListener('end', () => overlay.classList.remove('hidden'));
-      await world.renderer.xr.setSession(session);
-      audio.start(world.scene, tent.musicAnchor);
-      overlay.classList.add('hidden');
+      xrSession.addEventListener('end', backAtGate);
+      await world.renderer.xr.setSession(xrSession);
+      walkIn(xrSession);
     } catch (err) {
       console.error('Failed to start XR session', err);
-      loading.textContent = 'could not start VR: ' + err.message;
+      splash.error('could not start VR: ' + err.message);
     }
   });
 
   btnDesktop.addEventListener('click', () => {
-    audio.start(world.scene, tent.musicAnchor);
-    overlay.classList.add('hidden');
+    walkIn();
     input.requestPointerLock();
   });
 
@@ -186,4 +222,5 @@ window.__carnival = {
   world, games, tent, midway, input, deps, exitBell, exitExperience,
   hands, comfort, musicControl, settings, gripTuner, gunTuner,
   fx, progress, events,
+  splash, session, hints, settingsBoard, placards, locomotion, audio,
 };

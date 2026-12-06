@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#14060e" />
   <title>Carnival Arcade VR</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎪</text></svg>">
   <style>
@@ -17,26 +18,43 @@
       font-family: 'VT323'; font-style: normal; font-weight: 400; font-display: swap;
       src: url('./assets/fonts/vt323-latin.woff2') format('woff2');
     }
+    :root {
+      --gold: #ffd23f; --brass: #e9c14f; --cream: #ffe9c9; --rose: #ffb4c0;
+      --ink: #4a2c1a; --crimson: #a3173a; --go: #3ad866;
+    }
     html, body { margin: 0; padding: 0; overflow: hidden; background: #14060e; height: 100%; }
     #app { position: fixed; inset: 0; }
 
-    /* ---- splash / help overlay shown until the player enters ---- */
+    /* ================================================================
+       FRONT GATE — the 2D page shown until the player walks in.
+       State classes on #overlay (set by src/core/Splash.js):
+         .is-loading   progress bar, no buttons yet
+         .has-vr       START VR is the main door, desktop a side door
+         .no-vr        no headset: desktop is the main door
+         .returning    back from a visit: thank-you + tonight's bests
+       ================================================================ */
     #overlay {
-      position: fixed; inset: 0; display: flex; flex-direction: column;
-      align-items: center; justify-content: center; z-index: 10; gap: 0;
-      color: #ffe9c9; font-family: Georgia, 'Times New Roman', serif; text-align: center;
-      transition: opacity .4s; user-select: none;
+      position: fixed; inset: 0; z-index: 10;
+      overflow-y: auto; overscroll-behavior: contain;
+      display: flex; flex-direction: column; align-items: center;
+      color: var(--cream); font-family: Georgia, 'Times New Roman', serif; text-align: center;
+      transition: opacity .5s; user-select: none;
       /* big-top canopy: striped wedges radiating from above the viewport,
          pooled in warm lamplight and vignetted at the edges */
       background:
         radial-gradient(ellipse 120% 90% at 50% 0%, rgba(255, 190, 90, .18) 0%, rgba(20, 6, 14, 0) 55%),
         radial-gradient(ellipse at center, rgba(20, 6, 14, .25) 0%, rgba(12, 3, 8, .93) 100%),
         repeating-conic-gradient(from 0deg at 50% -12%, #6d1226 0deg 11deg, #2b1a14 11deg 22deg);
+      background-attachment: fixed;
     }
     #overlay.hidden { opacity: 0; pointer-events: none; }
+    .gate {
+      margin: auto; padding: 18px 16px 14px; width: min(760px, 100%);
+      box-sizing: border-box; display: flex; flex-direction: column; align-items: center;
+    }
 
     /* marquee bulb rows */
-    .bulbs { display: flex; gap: 22px; margin: 8px 0; }
+    .bulbs { display: flex; gap: 22px; margin: 6px 0; }
     .bulbs span {
       width: 12px; height: 12px; border-radius: 50%;
       background: radial-gradient(circle at 35% 35%, #fffdf0, #ffd76a 55%, #b8862a);
@@ -51,47 +69,78 @@
 
     #overlay h1 {
       font-family: 'Rye', Georgia, serif; font-weight: 400;
-      font-size: clamp(30px, 6.5vw, 64px); margin: 2px 0 4px;
-      color: #ffd23f; letter-spacing: 2px;
+      font-size: clamp(30px, 7vw, 64px); margin: 2px 0 2px; line-height: 1.1;
+      color: var(--gold); letter-spacing: 2px;
       text-shadow:
         0 0 22px rgba(255, 93, 115, .8),
         0 3px 0 #7a1f33,
         0 6px 14px rgba(0, 0, 0, .8);
     }
     #overlay p.sub {
-      margin: 2px 0 20px; font-style: italic; color: #ffb4c0;
-      letter-spacing: .08em; font-size: clamp(13px, 2vw, 17px);
+      margin: 2px 0 8px; font-style: italic; color: var(--rose);
+      letter-spacing: .08em; font-size: clamp(14px, 2.2vw, 18px);
       text-shadow: 0 2px 6px rgba(0,0,0,.7);
     }
+    .sub .t-return, .returning .sub .t-enter { display: none; }
+    .returning .sub .t-return { display: inline; }
 
-    /* ticket-stub controls card */
-    #overlay .controls {
-      position: relative;
-      background: linear-gradient(175deg, #f9efdb, #eadbba);
-      color: #4a2c1a; border-radius: 6px;
-      padding: 16px 26px; font-size: 13.5px; line-height: 1.75; max-width: 580px;
-      font-family: Georgia, serif; text-align: left;
-      border: 1px solid #c9b284;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, .55), inset 0 0 0 4px rgba(122, 31, 51, .12);
+    /* ---- tonight's bests (returning only) ---- */
+    #welcome { display: none; margin: 6px 0 2px; }
+    .returning.has-bests #welcome { display: block; }
+    #welcome h2 {
+      font: 400 15px 'Rye', Georgia, serif; letter-spacing: .2em; color: var(--brass);
+      margin: 0 0 6px;
     }
-    #overlay .controls::before {
-      content: 'ADMIT ONE · HOW TO PLAY · ADMIT ONE';
-      display: block; text-align: center;
-      font-family: 'Rye', Georgia, serif; font-size: 12px; letter-spacing: .22em;
-      color: #a3173a; border-bottom: 2px dashed rgba(122, 31, 51, .45);
-      padding-bottom: 8px; margin-bottom: 10px;
+    #bests {
+      list-style: none; margin: 0; padding: 0;
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
     }
-    #overlay .controls b { color: #a3173a; letter-spacing: .05em; }
+    #bests li {
+      display: flex; align-items: baseline; gap: 10px;
+      background: rgba(0,0,0,.35); border: 1px solid rgba(233,193,79,.45); border-radius: 6px;
+      padding: 4px 12px; font-size: 13px; letter-spacing: .08em;
+    }
+    #bests b { font: 400 24px 'VT323', ui-monospace, monospace; color: #7bffa0; }
 
-    #buttons { display: flex; justify-content: center; margin: 24px 0 10px; }
-    #buttons-secondary { display: flex; justify-content: center; margin: 0 0 16px; }
+    /* ---- loading: a brass-rimmed bar filling with candy stripes ---- */
+    #progress-wrap { display: none; width: min(460px, 92%); margin: 22px 0 8px; }
+    .is-loading #progress-wrap { display: block; }
+    #progress {
+      height: 22px; border-radius: 12px; overflow: hidden; position: relative;
+      background: rgba(0, 0, 0, .55);
+      border: 2px solid var(--brass);
+      box-shadow: 0 0 18px rgba(255, 190, 90, .25), inset 0 2px 6px rgba(0,0,0,.6);
+    }
+    #progress-fill {
+      position: absolute; inset: 0; transform-origin: left center; transform: scaleX(0);
+      transition: transform .25s ease-out;
+      background: repeating-linear-gradient(-45deg, #e02249 0 14px, #f6ead7 14px 28px);
+      background-size: 40px 40px;
+      animation: stripes 1s linear infinite;
+      box-shadow: inset 0 3px 0 rgba(255,255,255,.35), inset 0 -4px 6px rgba(0,0,0,.25);
+    }
+    @keyframes stripes { to { background-position: 40px 0; } }
+    #loading {
+      font-size: 14px; color: #f2b8c4; min-height: 20px; margin-top: 8px;
+      text-shadow: 0 1px 4px rgba(0,0,0,.6); letter-spacing: .04em;
+    }
+    #error-line { display: none; font-size: 14px; color: #ff9aa9; margin: 4px 0; }
+    .has-error #error-line { display: block; }
 
-    /* the one big button that matters — START VR */
-    #btn-vr {
-      font-family: 'Rye', Georgia, serif; font-weight: 400; font-size: 1.9rem;
+    /* ---- the doors ---- */
+    #buttons, #buttons-secondary { display: none; justify-content: center; }
+    #overlay:not(.is-loading) #buttons,
+    #overlay:not(.is-loading) #buttons-secondary { display: flex; }
+    #buttons { margin: 18px 0 10px; }
+    #buttons-secondary { margin: 0 0 10px; }
+    .no-vr #btn-vr { display: none; }
+    .no-vr #buttons { display: none !important; }
+
+    .door {
+      font-family: 'Rye', Georgia, serif; font-weight: 400; font-size: clamp(1.3rem, 4.4vw, 1.9rem);
       letter-spacing: .1em; text-transform: uppercase;
-      cursor: pointer; padding: 20px 70px; border-radius: 14px;
-      border: 3px solid #e9c14f; color: #f4fff6;
+      cursor: pointer; padding: 18px clamp(30px, 8vw, 70px); border-radius: 14px;
+      border: 3px solid var(--brass); color: #f4fff6;
       text-shadow: 0 2px 3px rgba(0, 0, 0, .45);
       background: linear-gradient(180deg, #3ad866, #128a37);
       box-shadow:
@@ -99,34 +148,119 @@
         0 8px 20px rgba(0, 0, 0, .5),
         inset 0 2px 0 rgba(255, 255, 255, .35),
         inset 0 -8px 16px rgba(0, 60, 20, .45);
-      transition: all .2s ease;
+      transition: transform .2s ease, background .2s ease;
       animation: beckon 2.6s ease-in-out infinite;
     }
     @keyframes beckon {
       0%, 100% { box-shadow: 0 0 26px rgba(60, 220, 100, .35), 0 8px 20px rgba(0,0,0,.5), inset 0 2px 0 rgba(255,255,255,.35), inset 0 -8px 16px rgba(0,60,20,.45); }
       50% { box-shadow: 0 0 48px rgba(80, 240, 120, .65), 0 8px 20px rgba(0,0,0,.5), inset 0 2px 0 rgba(255,255,255,.35), inset 0 -8px 16px rgba(0,60,20,.45); }
     }
-    #btn-vr:hover:not(:disabled) {
+    .door:hover:not(:disabled), .door:focus-visible {
       background: linear-gradient(180deg, #46e170, #17a341);
-      transform: translateY(-2px) scale(1.02);
+      transform: translateY(-2px) scale(1.02); outline: none;
     }
-    #btn-vr:disabled { opacity: .5; cursor: default; filter: saturate(.4); animation: none; }
+    .door:disabled { opacity: .5; cursor: default; filter: saturate(.4); animation: none; }
 
-    /* quiet, de-emphasized — desktop is really just for testing on a computer */
+    /* quiet side door — desktop is mostly for trying it on a computer.
+       With no headset it becomes the main door (.no-vr below). */
     #btn-desktop {
-      font: .85rem Georgia, serif; letter-spacing: .05em; cursor: pointer;
+      font: .9rem Georgia, serif; letter-spacing: .05em; cursor: pointer;
       padding: 8px 18px; border-radius: 8px; background: transparent;
-      border: 1px solid rgba(220, 180, 140, .3); color: #d0a98a;
+      border: 1px solid rgba(220, 180, 140, .35); color: #d6b090;
       transition: all .2s ease;
     }
-    #btn-desktop:hover:not(:disabled) {
-      color: #ffe9c9; border-color: rgba(220, 180, 140, .6); background: rgba(190, 110, 60, .14);
+    #btn-desktop:hover:not(:disabled), #btn-desktop:focus-visible {
+      color: var(--cream); border-color: rgba(220, 180, 140, .7); background: rgba(190, 110, 60, .14); outline: none;
     }
     #btn-desktop:disabled { opacity: .4; cursor: default; }
-    #loading { font-size: 13px; color: #d98d9d; min-height: 18px; text-shadow: 0 1px 4px rgba(0,0,0,.6); }
+    .no-vr #buttons-secondary { margin-top: 18px; }
+    .no-vr #btn-desktop {
+      font-family: 'Rye', Georgia, serif; font-size: clamp(1.2rem, 4vw, 1.7rem);
+      letter-spacing: .1em; padding: 16px clamp(28px, 7vw, 60px); border-radius: 14px;
+      border: 3px solid var(--brass); color: #f4fff6; text-shadow: 0 2px 3px rgba(0,0,0,.45);
+      background: linear-gradient(180deg, #3ad866, #128a37);
+      box-shadow: 0 0 30px rgba(60, 220, 100, .4), 0 8px 20px rgba(0,0,0,.5), inset 0 2px 0 rgba(255,255,255,.35);
+    }
+    .no-vr #btn-desktop:hover, .no-vr #btn-desktop:focus-visible {
+      background: linear-gradient(180deg, #46e170, #17a341); color: #fff;
+    }
+    /* one label per situation — CSS picks the right one */
+    .lbl { display: none; }
+    #btn-vr .l-enter { display: inline; }
+    .returning #btn-vr .l-enter { display: none; }
+    .returning #btn-vr .l-return { display: inline; }
+    #btn-desktop .l-side { display: inline; }
+    .no-vr #btn-desktop .l-side, .returning #btn-desktop .l-side { display: none; }
+    .no-vr #btn-desktop .l-main { display: inline; }
+    .returning #btn-desktop .l-back { display: inline; }
+    .returning.no-vr #btn-desktop .l-back, .returning.no-vr #btn-desktop .l-main { display: none; }
+    .returning.no-vr #btn-desktop .l-again { display: inline; }
+
+    #vr-note {
+      display: none; max-width: 470px; margin: 0 0 8px; font-size: 13.5px; line-height: 1.5;
+      color: #f2c9a8; text-shadow: 0 1px 4px rgba(0,0,0,.6);
+    }
+    .no-vr #vr-note { display: block; }
+    #vr-note b { color: var(--gold); font-weight: 400; font-family: 'Rye', Georgia, serif; letter-spacing: .05em; }
+
+    /* ---- ticket-stub controls card: chips you can take in at a glance ---- */
+    .controls {
+      position: relative; width: 100%; box-sizing: border-box; margin-top: 10px;
+      background: linear-gradient(175deg, #f9efdb, #eadbba);
+      color: var(--ink); border-radius: 8px; padding: 12px 18px 12px;
+      font-family: Georgia, serif; text-align: left;
+      border: 1px solid #c9b284;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, .55), inset 0 0 0 4px rgba(122, 31, 51, .12);
+      /* punched ticket notches on both sides */
+      -webkit-mask: radial-gradient(circle 11px at 0 50%, #0000 98%, #000) left / 51% 100% no-repeat,
+                    radial-gradient(circle 11px at 100% 50%, #0000 98%, #000) right / 51% 100% no-repeat;
+              mask: radial-gradient(circle 11px at 0 50%, #0000 98%, #000) left / 51% 100% no-repeat,
+                    radial-gradient(circle 11px at 100% 50%, #0000 98%, #000) right / 51% 100% no-repeat;
+    }
+    .controls .stub {
+      text-align: center; font: 400 12px 'Rye', Georgia, serif; letter-spacing: .22em;
+      color: var(--crimson); border-bottom: 2px dashed rgba(122, 31, 51, .45);
+      padding-bottom: 7px; margin-bottom: 8px;
+    }
+    .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 22px; }
+    .col h3 {
+      margin: 0 0 4px; font: 400 14px 'Rye', Georgia, serif; letter-spacing: .12em; color: var(--crimson);
+    }
+    .no-vr .col.quest { order: 2; opacity: .75; }
+    .no-vr .col.desk { order: 1; }
+    .row { display: flex; align-items: center; gap: 9px; margin: 3px 0; font-size: 13.5px; line-height: 1.25; }
+    .row kbd {
+      flex: 0 0 auto; min-width: 92px; box-sizing: border-box; text-align: center;
+      font: 700 11px/1 Georgia, serif; letter-spacing: .08em; color: #fff7e6;
+      background: linear-gradient(180deg, #b52046, #7a1430); border-radius: 5px;
+      padding: 5px 7px; border: 1px solid #5b0f24;
+      box-shadow: 0 2px 0 #4a0c1d, inset 0 1px 0 rgba(255,255,255,.25);
+    }
+    .desk .row kbd { background: linear-gradient(180deg, #2c3d86, #1d2a63); border-color: #121a40; box-shadow: 0 2px 0 #0c1230, inset 0 1px 0 rgba(255,255,255,.25); }
+    .tips {
+      margin-top: 8px; padding-top: 7px; border-top: 2px dashed rgba(122, 31, 51, .35);
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; font-size: 12.5px; color: #6a4630;
+    }
+    .tips span::before { content: '\2605'; color: var(--crimson); margin-right: 5px; }
+
     #footer {
-      margin-top: 14px; font-size: 11px; letter-spacing: .18em;
+      margin-top: 12px; font-size: 11px; letter-spacing: .18em;
       color: rgba(255, 233, 201, .4); text-transform: uppercase;
+    }
+
+    @media (max-width: 560px) {
+      .cols { grid-template-columns: 1fr; }
+      .bulbs { gap: 14px; }
+      .bulbs span:nth-child(n+8) { display: none; }
+      .gate { padding-top: 12px; }
+      .controls .stub { letter-spacing: .08em; font-size: 11px; }
+    }
+    @media (max-height: 700px) and (min-width: 561px) {
+      #buttons { margin: 12px 0 8px; }
+      .door { padding-top: 12px; padding-bottom: 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .bulbs span, .door, #progress-fill { animation: none; }
     }
 
     /* Desktop crosshair */
@@ -141,35 +275,83 @@
 <body>
   <div id="app"></div>
   <div id="crosshair"></div>
-  <div id="overlay">
-    <div class="bulbs" aria-hidden="true">
-      <span style="--i:0"></span><span style="--i:1"></span><span style="--i:2"></span>
-      <span style="--i:3"></span><span style="--i:4"></span><span style="--i:5"></span>
-      <span style="--i:6"></span><span style="--i:7"></span><span style="--i:8"></span>
+  <div id="overlay" class="is-loading">
+    <div class="gate">
+      <div class="bulbs" aria-hidden="true">
+        <span style="--i:0"></span><span style="--i:1"></span><span style="--i:2"></span>
+        <span style="--i:3"></span><span style="--i:4"></span><span style="--i:5"></span>
+        <span style="--i:6"></span><span style="--i:7"></span><span style="--i:8"></span>
+      </div>
+      <h1>CARNIVAL ARCADE</h1>
+      <p class="sub">
+        <span class="t-enter">step right up — everyone's a winner!</span>
+        <span class="t-return">thanks for coming by — the tent stays open all night</span>
+      </p>
+      <div class="bulbs" aria-hidden="true">
+        <span style="--i:8"></span><span style="--i:7"></span><span style="--i:6"></span>
+        <span style="--i:5"></span><span style="--i:4"></span><span style="--i:3"></span>
+        <span style="--i:2"></span><span style="--i:1"></span><span style="--i:0"></span>
+      </div>
+
+      <div id="welcome">
+        <h2>TONIGHT'S BEST</h2>
+        <ul id="bests"></ul>
+      </div>
+
+      <div id="progress-wrap">
+        <div id="progress" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="progress-fill"></div>
+        </div>
+        <div id="loading" aria-live="polite">warming up the popcorn machine…</div>
+      </div>
+
+      <div id="buttons">
+        <button id="btn-vr" class="door" disabled>
+          <span class="lbl l-enter">START VR</span><span class="lbl l-return">BACK INTO VR</span>
+        </button>
+      </div>
+      <div id="buttons-secondary">
+        <button id="btn-desktop" disabled>
+          <span class="lbl l-side">play on desktop instead</span><span class="lbl l-main">ENTER THE TENT</span><span class="lbl l-back">back in on desktop</span><span class="lbl l-again">STEP BACK IN</span>
+        </button>
+      </div>
+      <p id="vr-note">
+        No VR headset found here. Open this page in the <b>Meta Quest Browser</b> to play in VR —
+        or step right in with mouse and keyboard.
+      </p>
+      <div id="error-line" role="alert"></div>
+
+      <div class="controls">
+        <div class="stub">ADMIT ONE · HOW TO PLAY · ADMIT ONE</div>
+        <div class="cols">
+          <div class="col quest">
+            <h3>IN THE HEADSET</h3>
+            <div class="row"><kbd>GRIP</kbd>grab — swing &amp; let go to throw</div>
+            <div class="row"><kbd>TRIGGER</kbd>fire the gallery pistols</div>
+            <div class="row"><kbd>LEFT STICK</kbd>walk</div>
+            <div class="row"><kbd>RIGHT ◀ ▶</kbd>turn</div>
+            <div class="row"><kbd>RIGHT ▲</kbd>aim a teleport, let go to jump</div>
+            <div class="row"><kbd>B / Y</kbd>music on / off</div>
+          </div>
+          <div class="col desk">
+            <h3>ON A COMPUTER</h3>
+            <div class="row"><kbd>W A S D</kbd>walk (shift to hurry)</div>
+            <div class="row"><kbd>MOUSE</kbd>look around</div>
+            <div class="row"><kbd>CLICK</kbd>grab — click again to throw</div>
+            <div class="row"><kbd>E</kbd>press the button you look at</div>
+            <div class="row"><kbd>M</kbd>music on / off</div>
+            <div class="row"><kbd>ESC</kbd>free the mouse</div>
+          </div>
+        </div>
+        <div class="tips">
+          <span>every booth has a HOW TO PLAY sign on its counter</span>
+          <span>first throw starts a round · red RESET for a new one</span>
+          <span>comfort &amp; settings: the board on the centre pole</span>
+          <span>ring the EXIT bell to leave</span>
+        </div>
+      </div>
+      <div id="footer">WebXR · Meta Quest · three.js</div>
     </div>
-    <h1>&#127914; CARNIVAL ARCADE &#127914;</h1>
-    <p class="sub">step right up — everyone's a winner!</p>
-    <div class="bulbs" aria-hidden="true">
-      <span style="--i:8"></span><span style="--i:7"></span><span style="--i:6"></span>
-      <span style="--i:5"></span><span style="--i:4"></span><span style="--i:3"></span>
-      <span style="--i:2"></span><span style="--i:1"></span><span style="--i:0"></span>
-    </div>
-    <div id="buttons">
-      <button id="btn-vr" disabled>START VR</button>
-    </div>
-    <div id="buttons-secondary">
-      <button id="btn-desktop" disabled>play on desktop instead</button>
-    </div>
-    <div id="loading">warming up the popcorn machine…</div>
-    <div class="controls">
-      <div><b>QUEST</b> &nbsp;Grip: grab balls, darts &amp; rings &middot; swing + release to throw</div>
-      <div>Left stick: walk &middot; Right stick fwd: teleport &middot; Right stick left/right: snap turn</div>
-      <div>Throw a ball or dart to start a round &middot; poke the red <b>RESET</b> button to set everything back up.</div>
-      <div>Ring the <b>EXIT</b> bell at the centre pole to leave &middot; press <b>B</b>/<b>Y</b> to toggle music.</div>
-      <div style="margin-top:8px"><b>DESKTOP</b> &nbsp;WASD move &middot; mouse look &middot; click: grab, click again: throw</div>
-      <div>E: press buttons &middot; M: toggle music &middot; Esc: release mouse</div>
-    </div>
-    <div id="footer">WebXR &middot; Meta Quest &middot; three.js</div>
   </div>
   <script type="module" src="/src/main.js"></script>
 </body>

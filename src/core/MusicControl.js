@@ -14,6 +14,10 @@ import { settings } from './settings.js';
  *
  * B / Y (gamepad button index 5) and M are otherwise unused, so nothing
  * else fights for them.
+ *
+ * The settings board's MUSIC button flips the same setting; this class is
+ * the one place that turns a `music` change into an audio change, so the
+ * three ways in (button, key, board) can never disagree.
  */
 
 const XR_TOGGLE_BUTTON = 5;   // B (right) / Y (left) on Quest Touch controllers
@@ -29,13 +33,15 @@ export class MusicControl {
     this.audio = audio;
     this._prevXR = [false, false];   // per-hand B/Y edge state
     this._prevKey = false;           // desktop M edge state
+    audio.setMusicEnabled(settings.data.music);
+    settings.onChange((key, value) => {
+      if (key === 'music') audio.setMusicEnabled(value);
+    });
     world.onUpdate(() => this.#update());
   }
 
   #toggle(pulseHand) {
-    const on = !settings.data.music;
-    settings.set('music', on);
-    this.audio.setMusicEnabled(on);
+    settings.set('music', !settings.data.music);
     // a little confirmation buzz on the hand that pressed it
     if (pulseHand) pulseHand.pulse(0.5, 45);
   }

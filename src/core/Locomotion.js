@@ -5,10 +5,16 @@ import { settings } from './settings.js';
 /**
  * Locomotion — comfort-first movement inside the tent.
  *
- *  - Left stick: smooth walk (head-relative, capped speed)
- *  - Right stick left/right: 30° snap turns
- *  - Right stick forward: hold to aim a teleport arc, release to jump
+ *  - Walk stick (left by default): smooth walk, head-relative, capped speed
+ *  - Turn stick (the other one) left/right: snap turns, or a continuous
+ *    smooth turn if the player picked SMOOTH on the settings board
+ *  - Turn stick forward: hold to aim a teleport arc, release to jump
  *  - Desktop: WASD relative to the camera
+ *
+ * Every comfort choice is read live from `settings` each frame (walk hand,
+ * turn mode, snap angle, smooth-turn rate, walk speed, seated height), so
+ * a poke on the settings board takes effect on the very next frame with
+ * nothing to re-wire.
  *
  * Movement is clamped to the tent floor (circle) so you can't wander
  * through the canvas walls or into the booths. Booth no-go zones are
@@ -20,8 +26,10 @@ import { settings } from './settings.js';
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _head = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _up = new THREE.Vector3(0, 1, 0);
 
-const WALK_SPEED = 2.2;       // m/s
+const WALK_SPEED = 2.2;       // m/s — desktop default; XR reads settings.moveSpeed
 const STICK_DEAD = 0.15;
 // walkable radius: just inside the visible canvas wall
 const WALK_RADIUS = TENT_RADIUS - 0.5;
@@ -38,6 +46,11 @@ export class Locomotion {
     this.blockers = [];
     /** current stick-driven walk speed (m/s) — the comfort vignette reads it */
     this.smoothSpeed = 0;
+    /** current smooth-turn rate (rad/s, signed) — the vignette reads it too */
+    this.turnSpeed = 0;
+    /** metres of stick locomotion so far (walks + teleports, not room-scale
+     *  steps) — the first-time hints watch it to learn the player can move */
+    this.travelled = 0;
     this._snapReady = true;
     this._teleporting = false;
 
@@ -88,6 +101,10 @@ export class Locomotion {
   }
 
   #update(dt) {
+    // seated play lifts the whole rig (head AND hands) so a seated player's
+    // head lands at standing height and the 0.95 m counters are in reach.
+    // XR only: the desktop camera already sits at a fixed 1.6 m.
+    this.world.rig.position.y = this.input.isXR ? settings.data.heightOffset : 0;
     if (this.input.isXR) this.#updateXR(dt);
     else this.#updateDesktop(dt);
   }
@@ -103,6 +120,7 @@ export class Locomotion {
     if (!this.#positionAllowed(_head.x, _head.z)) {
       rig.position.x += dx;
       rig.position.z += dz;
+      this.travelled += Math.hypot(dx, dz);
       return;
     }
     const nx = _head.x + dx, nz = _head.z + dz;
@@ -117,6 +135,7 @@ export class Locomotion {
     }
     rig.position.x += mx;
     rig.position.z += mz;
+    this.travelled += Math.hypot(mx, mz);
   }
 
   #updateXR(dt) {
@@ -126,25 +145,30 @@ export class Locomotion {
     if (hands[0].handedness === 'right' || hands[1].handedness === 'left') {
       left = hands[1]; right = hands[0];
     }
+    // the settings board can swap which stick walks and which turns
+    const walk = settings.data.walkHand === 'right' ? right : left;
+    const turn = walk === left ? right : left;
+    const speed = settings.data.moveSpeed;
 
-    // ---- smooth walk (left stick), head-relative — unless something else
+    // ---- smooth walk (walk stick), head-relative — unless something else
     // (the dart grip tuner) has claimed the stick this frame
     this.smoothSpeed = 0;
-    if (!left.stickClaimed &&
-        (Math.abs(left.stick.x) > STICK_DEAD || Math.abs(left.stick.y) > STICK_DEAD)) {
+    this.turnSpeed = 0;
+    if (!walk.stickClaimed &&
+        (Math.abs(walk.stick.x) > STICK_DEAD || Math.abs(walk.stick.y) > STICK_DEAD)) {
       const head = this.world.camera;
-      _v1.set(left.stick.x, 0, left.stick.y);
+      _v1.set(walk.stick.x, 0, walk.stick.y);
       // rotate by camera yaw only
-      _v2.set(0, 0, -1).applyQuaternion(head.getWorldQuaternion(new THREE.Quaternion()));
+      _v2.set(0, 0, -1).applyQuaternion(head.getWorldQuaternion(_q));
       const yaw = Math.atan2(_v2.x, _v2.z) + Math.PI;
-      _v1.applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
-      this.smoothSpeed = _v1.length() * WALK_SPEED;
-      this.#moveRig(_v1.x * WALK_SPEED * dt, _v1.z * WALK_SPEED * dt);
+      _v1.applyAxisAngle(_up, yaw);
+      this.smoothSpeed = _v1.length() * speed;
+      this.#moveRig(_v1.x * speed * dt, _v1.z * speed * dt);
     }
 
-    // a claimed right stick tunes the dart grip — cancel any half-aimed
-    // teleport (no surprise jump on release) and skip snap/teleport
-    if (right.stickClaimed) {
+    // a claimed turn stick tunes a grip — cancel any half-aimed teleport
+    // (no surprise jump on release) and skip turning/teleport
+    if (turn.stickClaimed) {
       if (this._teleporting) {
         this._teleporting = false;
         this.arcDots.visible = this.ring.visible = false;
@@ -153,22 +177,33 @@ export class Locomotion {
       return;
     }
 
-    // ---- snap turn (right stick x) — angle comes from settings
-    if (Math.abs(right.stick.x) > 0.6) {
-      if (this._snapReady) {
-        this._snapReady = false;
-        const snap = (settings.data.snapDeg * Math.PI) / 180;
-        this.#snapTurn(-Math.sign(right.stick.x) * snap);
+    // ---- turning (turn stick x): snap steps or a smooth rotation, both
+    // pivoting on the head. Turning is suspended while a teleport is being
+    // aimed so a diagonal push doesn't spin the arc out from under you.
+    const tx = turn.stick.x;
+    if (settings.data.turnMode === 'smooth') {
+      this._snapReady = true;
+      if (!this._teleporting && Math.abs(tx) > STICK_DEAD) {
+        // rescale past the dead zone so the rate starts from zero
+        const k = (Math.abs(tx) - STICK_DEAD) / (1 - STICK_DEAD);
+        this.turnSpeed = -Math.sign(tx) * k * THREE.MathUtils.degToRad(settings.data.smoothTurnDeg);
+        this.#rotateAboutHead(this.turnSpeed * dt);
       }
-    } else if (Math.abs(right.stick.x) < 0.3) {
+    } else if (Math.abs(tx) > 0.6) {
+      if (this._snapReady && !this._teleporting) {
+        this._snapReady = false;
+        const snap = THREE.MathUtils.degToRad(settings.data.snapDeg);
+        this.#rotateAboutHead(-Math.sign(tx) * snap);
+      }
+    } else if (Math.abs(tx) < 0.3) {
       this._snapReady = true;
     }
 
-    // ---- teleport (right stick pushed forward)
-    const aiming = right.stick.y < -0.55 && right.connected;
+    // ---- teleport (turn stick pushed forward)
+    const aiming = turn.stick.y < -0.55 && turn.connected;
     if (aiming) {
       this._teleporting = true;
-      this.#showArc(right);
+      this.#showArc(turn);
     } else if (this._teleporting) {
       this._teleporting = false;
       this.arcDots.visible = this.ring.visible = false;
@@ -176,22 +211,25 @@ export class Locomotion {
         // move rig so the HEAD lands on the target
         this.world.getHeadPosition(_head);
         const rig = this.world.rig;
-        rig.position.x += this._arcTarget.x - _head.x;
-        rig.position.z += this._arcTarget.z - _head.z;
+        const jx = this._arcTarget.x - _head.x, jz = this._arcTarget.z - _head.z;
+        rig.position.x += jx;
+        rig.position.z += jz;
+        this.travelled += Math.hypot(jx, jz);
         this._arcTarget = null;
       }
     }
   }
 
-  /** rotate the rig around the player's head, not the rig origin */
-  #snapTurn(angle) {
+  /** rotate the rig around the player's head, not the rig origin (snap
+   *  steps and per-frame smooth turning both come through here) */
+  #rotateAboutHead(angle) {
     const rig = this.world.rig;
     this.world.getHeadPosition(_head);
-    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+    _q.setFromAxisAngle(_up, angle);
     rig.position.sub(_head);
-    rig.position.applyQuaternion(q);
+    rig.position.applyQuaternion(_q);
     rig.position.add(_head);
-    rig.quaternion.premultiply(q);
+    rig.quaternion.premultiply(_q);
   }
 
   /** Ballistic arc from the right controller; marks valid landing spots. */
@@ -237,8 +275,10 @@ export class Locomotion {
       (keys.has('KeyS') ? 1 : 0) - (keys.has('KeyW') ? 1 : 0),
     );
     if (_v1.lengthSq() === 0) return;
-    _v1.normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), this.input.look.yaw);
-    const speed = keys.has('ShiftLeft') ? WALK_SPEED * 1.8 : WALK_SPEED;
+    _v1.normalize().applyAxisAngle(_up, this.input.look.yaw);
+    // the settings board's walk speed applies here too (NORMAL = WALK_SPEED)
+    const base = settings.data.moveSpeed ?? WALK_SPEED;
+    const speed = keys.has('ShiftLeft') ? base * 1.8 : base;
     this.#moveRig(_v1.x * speed * dt, _v1.z * speed * dt);
   }
 }
